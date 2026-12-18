@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <FrameLayout
+        android:id="@+id/startup_cover"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/startup_background"
+        android:clickable="true">
+
+        <ImageView
+            android:id="@+id/startup_mark"
+            android:layout_width="@dimen/startup_logo_size"
+            android:layout_height="@dimen/startup_logo_size"
+            android:layout_gravity="center"
+            android:contentDescription="@string/app_name"
+            android:src="@drawable/startup_logo" />
+
+        <LinearLayout
+            android:id="@+id/startup_error"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="24dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/startup_error_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="@string/startup_error"
+                android:textColor="@color/startup_ink"
+                android:textSize="20sp"
+                android:textStyle="bold" />
+
+            <Button
+                android:id="@+id/startup_retry"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:minHeight="48dp"
+                android:text="@string/startup_retry" />
+        </LinearLayout>
+    </FrameLayout>
+</FrameLayout>

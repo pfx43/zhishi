@@ -1,4 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">竹渐</string>
+    <string name="startup_error">暂时无法打开竹渐</string>
+    <string name="startup_retry">重试</string>
 </resources>

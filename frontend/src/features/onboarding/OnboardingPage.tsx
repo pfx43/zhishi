@@ -102,7 +102,7 @@ export function OnboardingPage() {
   }
 
   return (
-    <div className={cn("flex min-h-dvh w-full flex-col bg-shell px-4 py-6 text-ink", routeTransition === "modal" && "animate-page-modal")}>
+    <main className={cn("flex min-h-dvh w-full flex-col bg-shell px-4 py-6 text-ink", routeTransition === "modal" && "animate-page-modal")}>
       <div className="mx-auto flex w-full max-w-[560px] items-center justify-between pb-6">
         <span className="text-[15px] font-semibold tracking-[-0.015em] text-ink">
           {BRAND_CONFIG.name}
@@ -200,6 +200,6 @@ export function OnboardingPage() {
           </Button>
         </div>
       </div>
-    </div>
+    </main>
   )
 }

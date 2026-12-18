@@ -57,11 +57,9 @@ function iconPath() {
     const candidates = [
         // 打包后：electron-builder 把 logo.png 放进 resources/
         path.join(process.resourcesPath || "", "logo.png"),
-        // 开发态：构建好的 ico / 前端 public 的 logo / 仓库资源目录
+        // 开发态：构建好的 ICO 或共享品牌图标
         path.join(__dirname, "..", "build", "icon.ico"),
-        path.join(__dirname, "..", "..", "..", "frontend", "public", "logo.png"),
-        path.join(__dirname, "..", "..", "..", "resources", "logo.png"),
-        path.join(__dirname, "..", "..", "public", "logo.png"),
+        path.join(repoRoot(), "assets", "native-brand", "drawable-nodpi", "startup_logo.png"),
     ];
     return candidates.find((p) => p && fs.existsSync(p)) || candidates[0];
 }

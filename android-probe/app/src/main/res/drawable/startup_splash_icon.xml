@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 系统按 288dp 的图标画布居中，应用内使用同尺寸的可见标志。 -->
+    <item
+        android:width="288dp"
+        android:height="288dp"
+        android:drawable="@android:color/transparent" />
+    <item
+        android:width="@dimen/startup_logo_size"
+        android:height="@dimen/startup_logo_size"
+        android:drawable="@drawable/startup_logo"
+        android:gravity="center" />
+</layer-list>

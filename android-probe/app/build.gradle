@@ -9,6 +9,7 @@ apply plugin: 'com.chaquo.python'
 android {
     namespace 'com.zhishi.probe'
     compileSdk 35
+    sourceSets.main.res.srcDir(rootProject.file("../assets/native-brand"))
 
     defaultConfig {
         applicationId "com.zhishi.probe"
@@ -105,6 +106,8 @@ android {
 }
 
 dependencies {
+    implementation "androidx.core:core-splashscreen:1.0.1"
+
     // kotlin-stdlib 1.8+ 已把 jdk7/jdk8 的内容合并进来，
     // 但 appcompat 仍会拉旧的 kotlin-stdlib-jdk8，导致 Duplicate class。排掉。
     implementation("androidx.appcompat:appcompat:1.7.0") {

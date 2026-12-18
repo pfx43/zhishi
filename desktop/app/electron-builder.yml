@@ -33,7 +33,7 @@ files:
 
 # 窗口图标走 resourcesPath，main.js 的 iconPath() 会优先找它
 extraResources:
-  - from: ../../frontend/public/logo.png
+  - from: ../../assets/native-brand/drawable-nodpi/startup_logo.png
     to: logo.png
 
 win:

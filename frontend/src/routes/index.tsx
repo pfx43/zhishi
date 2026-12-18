@@ -84,7 +84,7 @@ function RequireServer({ children }: { children: React.ReactElement }) {
   if (status === "checking" || authPhase === "unknown") {
     return (
       <AuthScaffold layout="centered">
-        <div className="text-center text-body text-ink-soft">正在检测服务器连接...</div>
+        <div data-android-startup-pending className="text-center text-body text-ink-soft">正在检测服务器连接...</div>
       </AuthScaffold>
     )
   }
@@ -117,8 +117,14 @@ function LegacyHubRedirect({ to, defaultTab }: { to: string; defaultTab?: string
 }
 
 export function AppRoutes() {
+  const { authPhase } = useAuth()
+
   return (
-    <Routes>
+    <>
+      {authPhase === "unknown" && (
+        <div data-android-startup-pending aria-hidden="true" hidden />
+      )}
+      <Routes>
       {DevDesignSystemPage && (
         <Route
           path="/dev/design-system"
@@ -195,7 +201,8 @@ export function AppRoutes() {
       <Route path="/doc-parse" element={<RequireServer><DocParsePage /></RequireServer>} />
       <Route path="/settings/diagnostics" element={<Navigate to="/settings" replace />} />
       <Route path="*" element={<Navigate to={isServerConfigured() ? "/" : "/setup"} replace />} />
-    </Routes>
+      </Routes>
+    </>
   )
 }
 

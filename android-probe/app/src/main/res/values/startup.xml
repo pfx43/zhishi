@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 暖石启动底色与雾感学术主题对齐。 -->
+    <color name="startup_background">#F6F5F3</color>
+    <color name="startup_ink">#262422</color>
+    <dimen name="startup_logo_size">88dp</dimen>
+
+    <style name="Theme.Zhujian.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">@color/startup_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/startup_splash_icon</item>
+        <item name="postSplashScreenTheme">@style/Theme.Zhujian</item>
+    </style>
+
+    <style name="Theme.Zhujian" parent="Theme.AppCompat.Light.NoActionBar">
+        <item name="android:windowBackground">@color/startup_background</item>
+    </style>
+</resources>

@@ -38,8 +38,7 @@ cd frontend; npm run build; cd ..
 # 3) Electron
 cd desktop\app
 npm install
-npm run icon        # 从 frontend/public/logo.png 生成 build/icon.ico
-npm run pack        # → release/win-unpacked/
+npm run pack        # 从共享透明品牌图标生成 ICO，再打包到 release/win-unpacked/
 
 # 4) 组装（开发时用 junction 省磁盘）
 cmd /c mklink /J "release\win-unpacked\zhishi-backend" "..\..\zhishi-backend"

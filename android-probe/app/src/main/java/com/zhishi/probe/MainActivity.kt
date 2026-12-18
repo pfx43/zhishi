@@ -6,16 +6,22 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.util.Log
+import android.view.View
 import android.webkit.CookieManager
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import android.widget.Toast
+import android.widget.FrameLayout
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -23,11 +29,14 @@ import androidx.core.view.WindowInsetsControllerCompat
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.Executors
+import java.util.concurrent.Future
 
 /**
- * 知拾 Android 壳：Chaquopy 起 Python 后端 → WebView 加载本地前端。
+ * 竹渐 Android 壳：本地后端和 WebView 首屏就绪后，移除原生启动画面。
  *
  * 流程：
  * 1. Python.start() + import server
@@ -39,7 +48,14 @@ import java.net.URL
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var startupCover: View
     private val main = Handler(Looper.getMainLooper())
+    private val startupBegan = SystemClock.elapsedRealtime()
+    private val startupDeadline = startupBegan + STARTUP_TIMEOUT_MS
+    @Volatile private var startupResolved = false
+    private var backendTask: Future<*>? = null
+    private val startupTimeout = Runnable { showStartupError("启动超时") }
+    private val firstScreenProbe = Runnable { waitForFirstScreen() }
 
     /** WebView 的 <input type="file"> 回调（onShowFileChooser 里存，onActivityResult 里用） */
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
@@ -48,7 +64,10 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
+        val splash = installSplashScreen()
         super.onCreate(savedInstanceState)
+        // 原生遮罩接住系统启动屏，WebView 可在遮罩下渲染首屏。
+        splash.setOnExitAnimationListener { it.remove() }
 
         webView = WebView(this).apply {
             settings.javaScriptEnabled = true
@@ -56,7 +75,22 @@ class MainActivity : AppCompatActivity() {
             settings.allowFileAccess = false
             // 本地回环是 http，需要放行明文（manifest 里也开了 usesCleartextTraffic）
             settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            webViewClient = WebViewClient()
+            webViewClient = object : WebViewClient() {
+                override fun onPageCommitVisible(view: WebView, url: String) {
+                    if (!startupResolved && url == APP_URL) {
+                        main.removeCallbacks(firstScreenProbe)
+                        main.post(firstScreenProbe)
+                    }
+                }
+
+                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+                    if (request.isForMainFrame) showStartupError("首屏加载失败，WebView 错误码 ${error.errorCode}")
+                }
+
+                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, error: WebResourceResponse) {
+                    if (request.isForMainFrame) showStartupError("首屏加载失败，HTTP ${error.statusCode}")
+                }
+            }
             // WebView 默认不支持 <input type="file">：不实现 onShowFileChooser 的话，
             // 前端「上传资料」点下去毫无反应（fileInputRef.click() 被静默忽略）。
             webChromeClient = object : WebChromeClient() {
@@ -147,53 +181,45 @@ class MainActivity : AppCompatActivity() {
             insets
         }
 
-        setContentView(webView)
+        val content = layoutInflater.inflate(R.layout.activity_main, null) as FrameLayout
+        startupCover = content.findViewById(R.id.startup_cover)
+        content.findViewById<View>(R.id.startup_retry).setOnClickListener { recreate() }
+        webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        content.addView(webView, 0, FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT,
+        ))
+        setContentView(content)
+        main.postDelayed(startupTimeout, (startupDeadline - SystemClock.elapsedRealtime()).coerceAtLeast(0))
 
-        webView.loadData(
-            "<html><body style='font-family:sans-serif;padding:24px'>" +
-                "<h3>知拾正在启动…</h3><p id='s'>准备 Python 运行时</p></body></html>",
-            "text/html",
-            "utf-8",
-        )
-
-        // Python 启动要几百毫秒，别放主线程
-        Thread {
+        // 同进程内串行启动，避免重试时并发初始化模型或 Python。
+        backendTask = backendExecutor.submit {
+            if (startupResolved || SystemClock.elapsedRealtime() >= startupDeadline) return@submit
             try {
-                // ONNX 嵌入必须**先于** Python 启动：
-                // rag.py 在 import 时就调 _pick_android_store() 探测 ONNX 是否可用
-                // （可用 → OnnxVectorStore 语义检索；否则 → FtsVectorStore 关键词）。
-                // 首次要从 assets 解压 90MB 模型 + 建 ORT 会话（1~3 秒），
-                // 之后有 .stamp 校验，通常 <1 秒。失败不影响后端起来。
-                runCatching {
-                    OnnxEmbedder.init(applicationContext)
-                    Log.i(TAG, "OnnxEmbedder 就绪（语义检索可用）")
-                }.onFailure { e ->
-                    Log.w(TAG, "OnnxEmbedder 初始化失败，检索退回关键词模式", e)
+                if (!backendResponds()) {
+                    if (!Python.isStarted()) {
+                        // rag.py 导入时决定检索模式，模型初始化必须在它之前。
+                        runCatching { OnnxEmbedder.init(applicationContext) }
+                            .onFailure { Log.w(TAG, "语义检索初始化失败，使用关键词检索", it) }
+                        logStartup("模型阶段完成")
+                        if (startupResolved || SystemClock.elapsedRealtime() >= startupDeadline) return@submit
+                        Python.start(AndroidPlatform(applicationContext))
+                    }
+                    Python.getInstance().getModule("server").callAttr("start_in_thread")
+                    logStartup("Python 服务线程已启动")
                 }
-
-                // ---- TODO(pdfbox): PDFBox 资源加载器（字体 / ICC），提图基本用不到 ----
-                // 现在**不需要**这行：parser.py 提图前会自己 best-effort 调一次
-                // PdfImageExtractor.ensureInitialized(context)（Context 从 Chaquopy 的
-                // Python.getPlatform().getApplication() 拿）。想让它在启动时就绪的话，
-                // 取消下面两行注释即可（见 README-pdfbox.md）：
-                // runCatching { PdfImageExtractor.ensureInitialized(applicationContext) }
-                //     .onFailure { Log.w(TAG, "PDFBox 资源加载器初始化失败（不影响提图）", it) }
-
-                if (!Python.isStarted()) {
-                    Python.start(AndroidPlatform(this))
+                while (!startupResolved && SystemClock.elapsedRealtime() < startupDeadline) {
+                    if (backendResponds()) {
+                        logStartup("本地服务就绪")
+                        main.post { if (!startupResolved && !isDestroyed) webView.loadUrl(APP_URL) }
+                        return@submit
+                    }
+                    Thread.sleep(150)
                 }
-                val py = Python.getInstance()
-                val server = py.getModule("server")
-                val info = server.callAttr("start_in_thread").toString()
-                Log.i(TAG, "Python 服务已启动: $info")
-
-                main.post { setStatus("等待后端就绪…") }
-                waitForHealth()
-            } catch (e: Throwable) {
-                Log.e(TAG, "启动失败", e)
-                main.post { setStatus("启动失败: ${e.javaClass.simpleName}: ${e.message}") }
+            } catch (e: Exception) {
+                Log.e(TAG, "本地服务启动失败", e)
+                main.post { showStartupError("本地服务启动失败") }
             }
-        }.start()
+        }
     }
 
     private fun createCameraCaptureIntent(): Intent? {
@@ -243,59 +269,82 @@ class MainActivity : AppCompatActivity() {
         super.onActivityResult(requestCode, resultCode, data)
     }
 
-    /**
-     * 轮询 /health，通了就加载页面。
-     *
-     * **整个过程必须在后台线程**：Android 3.0+ 禁止主线程做网络请求，
-     * 抛 NetworkOnMainThreadException。之前用 main.postDelayed 递归，
-     * 第二次起就跑在主线程上，被 catch 成「false」→ 永远等不到。
-     */
-    private fun waitForHealth() {
-        Thread {
-            val maxAttempts = 60  // 60 × 500ms = 30 秒
-            for (attempt in 1..maxAttempts) {
-                val ok = try {
-                    val conn = URL("http://127.0.0.1:17777/health")
-                        .openConnection() as HttpURLConnection
-                    conn.connectTimeout = 800
-                    conn.readTimeout = 800
-                    val code = conn.responseCode
-                    conn.disconnect()
-                    code == 200
-                } catch (e: Exception) {
-                    false
-                }
-
-                if (ok) {
-                    Log.i(TAG, "后端就绪（第 $attempt 次探测），加载前端")
-                    main.post { webView.loadUrl("http://127.0.0.1:17777") }
-                    return@Thread
-                }
-
-                val n = attempt
-                main.post { setStatus("等待后端就绪…（第 $n 次探测）") }
-                Thread.sleep(500)
-            }
-            main.post {
-                setStatus("后端 30 秒没起来，检查 logcat 里的 zhishi-android")
-                Toast.makeText(this, "后端启动超时", Toast.LENGTH_LONG).show()
-            }
-        }.start()
+    private fun backendResponds(): Boolean {
+        val connection = URL("${APP_URL}health").openConnection() as HttpURLConnection
+        return try {
+            connection.connectTimeout = 500
+            connection.readTimeout = 500
+            connection.responseCode == HttpURLConnection.HTTP_OK
+        } catch (_: IOException) {
+            false
+        } finally {
+            connection.disconnect()
+        }
     }
 
-    private fun setStatus(text: String) {
-        val html = "<html><body style='font-family:sans-serif;padding:24px'>" +
-            "<h3>知拾正在启动…</h3><p>$text</p></body></html>"
-        webView.loadData(html, "text/html", "utf-8")
+    private fun waitForFirstScreen() {
+        if (startupResolved || isDestroyed) return
+        // 等 React 路由提交，跳过鉴权判定的临时页，再等 WebView 像素可绘制。
+        webView.evaluateJavascript(FIRST_SCREEN_READY) { ready ->
+            if (startupResolved || isDestroyed) return@evaluateJavascript
+            if (ready != "true") {
+                main.postDelayed(firstScreenProbe, 50)
+                return@evaluateJavascript
+            }
+
+            webView.postVisualStateCallback(0L, object : WebView.VisualStateCallback() {
+                override fun onComplete(requestId: Long) {
+                    if (startupResolved || isDestroyed) return
+                    startupResolved = true
+                    main.removeCallbacks(startupTimeout)
+                    logStartup("首屏可以绘制")
+                    startupCover.animate().alpha(0f).setDuration(150).withEndAction {
+                        startupCover.visibility = View.GONE
+                        webView.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+                        reportFullyDrawn()
+                    }.start()
+                }
+            })
+        }
+    }
+
+    private fun showStartupError(reason: String) {
+        if (startupResolved || isDestroyed) return
+        startupResolved = true
+        main.removeCallbacks(startupTimeout)
+        main.removeCallbacks(firstScreenProbe)
+        backendTask?.cancel(false)
+        webView.stopLoading()
+        Log.w(TAG, "$reason（${SystemClock.elapsedRealtime() - startupBegan} ms）")
+        startupCover.findViewById<View>(R.id.startup_mark).visibility = View.GONE
+        startupCover.findViewById<View>(R.id.startup_error).visibility = View.VISIBLE
+        startupCover.findViewById<View>(R.id.startup_error_title)
+            .announceForAccessibility(getString(R.string.startup_error))
+    }
+
+    private fun logStartup(phase: String) {
+        Log.i(TAG, "$phase（启动后 ${SystemClock.elapsedRealtime() - startupBegan} ms）")
     }
 
     override fun onDestroy() {
+        startupResolved = true
+        backendTask?.cancel(false)
         main.removeCallbacksAndMessages(null)
+        startupCover.animate().cancel()
+        (webView.parent as? FrameLayout)?.removeView(webView)
+        webView.destroy()
         super.onDestroy()
     }
 
     companion object {
         private const val TAG = "zhishi-android"
+        private const val APP_URL = "http://127.0.0.1:17777/"
+        private const val STARTUP_TIMEOUT_MS = 90_000L
+        private const val FIRST_SCREEN_READY = """
+            document.querySelector('#root main') !== null &&
+            document.querySelector('[data-android-startup-pending]') === null
+        """
+        private val backendExecutor = Executors.newSingleThreadExecutor()
 
         /** WebView <input type="file"> 的选择请求码 */
         private const val FILE_CHOOSER_REQUEST = 1001

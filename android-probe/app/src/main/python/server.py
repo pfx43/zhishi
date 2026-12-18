@@ -144,10 +144,17 @@ def start_server() -> None:
     server.run()
 
 
+_server_thread: threading.Thread | None = None
+_server_lock = threading.Lock()
+
+
 def start_in_thread() -> str:
-    """给 Kotlin 调的入口：起线程，立刻返回一句状态（不阻塞）。"""
-    thread = threading.Thread(target=start_server, name="zhishi-uvicorn", daemon=True)
-    thread.start()
+    """给 Kotlin 调的入口：重试时复用仍在启动或运行的服务线程。"""
+    global _server_thread
+    with _server_lock:
+        if _server_thread is None or not _server_thread.is_alive():
+            _server_thread = threading.Thread(target=start_server, name="zhishi-uvicorn", daemon=True)
+            _server_thread.start()
     return json.dumps({"port": PORT, "url": f"http://127.0.0.1:{PORT}"})
 
 
