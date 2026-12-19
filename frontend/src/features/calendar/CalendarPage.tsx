@@ -8,6 +8,7 @@ import { AppShell } from "@/components/layout/AppShell"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Progress } from "@/components/ui/progress"
+import { Skeleton } from "@/components/ui/skeleton"
 import { useUI } from "@/context/UIContext"
 import { DailyTaskRow, GroupedTaskHistory, resolveTaskRoute } from "@/features/tasks/TasksPage"
 import { useTaskHistory } from "@/features/tasks/useTaskHistory"
@@ -142,7 +143,9 @@ function CalendarWorkspace({ account, api }: ReturnType<typeof usePlanningIdenti
   const gridFrom = mode === "month" ? monday(month) : mode === "week" ? monday(anchor) : anchor
   const gridTo = mode === "month" ? shift(monday(iso(endOfMonth(parseISO(month)))), 6) : mode === "week" ? shift(gridFrom, 6) : anchor
   const schedule = useSchedule(api, gridFrom, gridTo)
-  if (schedule.today !== knownToday) setKnownToday(schedule.today)
+  useEffect(() => {
+    if (schedule.today !== knownToday) setKnownToday(schedule.today)
+  }, [schedule.today, knownToday])
   const { plan, today } = schedule
   const selected = selection ?? today
   const { animateSelection, dayMotionClass } = useDayMotion(selected)
@@ -287,7 +290,13 @@ function CalendarWorkspace({ account, api }: ReturnType<typeof usePlanningIdenti
                   onLock={() => void lock(task)} onRestore={() => void history.restore(asDailyTask(task))} />)}
                 {fallbackTasks.map((task) => <li key={task.id}><DailyTaskRow task={task} restoringId={history.restoringId} onRestore={(item) => void history.restore(item)} /></li>)}
               </ul> : !day?.deferred_out_traces.length && <div className="py-8 text-[13.5px] leading-relaxed text-ink-soft">
-                {schedule.loading ? <p role="status">正在读取学习安排…</p> : selected <= today ? <p>{history.loading ? "正在读取任务记录…" : history.historyFailed ? "任务记录暂时没取到，可以稍后再来看看。" : "这一天没有学习任务。"}</p> : <>
+                {schedule.loading ? (
+                  <div className="space-y-3 py-1" role="status" aria-label="正在读取学习安排">
+                    <Skeleton className="h-[52px] w-full rounded-xl" />
+                    <Skeleton className="h-[52px] w-full rounded-xl" />
+                    <Skeleton className="h-[52px] w-full rounded-xl" />
+                  </div>
+                ) : selected <= today ? <p>{history.loading ? "正在读取任务记录…" : history.historyFailed ? "任务记录暂时没取到，可以稍后再来看看。" : "这一天没有学习任务。"}</p> : <>
                   <p className="font-medium text-ink">还没有排好学习计划</p>
                   {schedule.unavailable && <p className="mt-1">动态排期服务上线后，我会按你的目标和每天可用时间，帮你把复习与缓冲节奏稳稳排好</p>}
                 </>}

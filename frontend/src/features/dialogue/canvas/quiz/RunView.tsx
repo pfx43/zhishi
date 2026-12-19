@@ -291,7 +291,7 @@ export function RunView({
 
   if (!currentQuestion) {
     return (
-      <div className="animate-page-in py-8 text-center">
+      <div className="py-8 text-center">
         <div className="text-card-title text-ink-primary">这场会话没有可作答的题目</div>
         <p className="mt-1 text-caption text-ink-tertiary">可能题目被删除了，回刷题页换一组。</p>
         <Button variant="secondary" size="sm" className="mt-4" onClick={onExit}>
@@ -307,7 +307,7 @@ export function RunView({
     : null
 
   return (
-    <div className="animate-page-in pb-2">
+    <div className="pb-2">
       {/* 顶部：退出 / 会话信息 / 进度 / 结束 */}
       <div className="flex items-start gap-2">
         <button

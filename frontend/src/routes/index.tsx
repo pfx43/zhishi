@@ -24,6 +24,7 @@ import { LoginPage } from "@/features/auth/LoginPage"
 import { RegisterPage } from "@/features/auth/RegisterPage"
 import { LegalPage } from "@/features/legal/LegalPage"
 import { AuthScaffold } from "@/components/layout/AuthScaffold"
+import { PersistentAppShellLayout } from "@/components/layout/AppShell"
 import { QuizDocDetailPage } from "@/features/quiz/QuizDocDetailPage"
 import { QuizQuestionDetailPage } from "@/features/quiz/QuizQuestionDetailPage"
 import { QuizQuestionListPage } from "@/features/quiz/QuizQuestionListPage"
@@ -56,10 +57,19 @@ function ExamPaperOverviewPageRoute() {
 }
 
 function RequireServer({ children }: { children: React.ReactElement }) {
-  const { checkServer, authPhase } = useAuth()
-  const [status, setStatus] = useState<"checking" | "ok" | "fail">("checking")
+  const { checkServer, authPhase, server } = useAuth()
+  const serverChecked = Boolean(server?.checked)
+  const serverOk = Boolean(server?.ok)
+  const [status, setStatus] = useState<"checking" | "ok" | "fail">(() => {
+    if (serverChecked) return serverOk ? "ok" : "fail"
+    return "checking"
+  })
 
   useEffect(() => {
+    if (serverChecked) {
+      setStatus(serverOk ? "ok" : "fail")
+      return
+    }
     let cancelled = false
     checkServer().then((ok) => {
       if (cancelled) return
@@ -68,10 +78,11 @@ function RequireServer({ children }: { children: React.ReactElement }) {
     return () => {
       cancelled = true
     }
-  }, [checkServer])
+  }, [checkServer, serverChecked, serverOk])
 
   if (!isServerConfigured()) return <Navigate to="/setup" replace />
-  if (status === "fail") {
+  const effectiveStatus = serverChecked ? (serverOk ? "ok" : "fail") : status
+  if (effectiveStatus === "fail") {
     return (
       <AuthScaffold layout="centered">
         <div className="text-center">
@@ -81,7 +92,7 @@ function RequireServer({ children }: { children: React.ReactElement }) {
       </AuthScaffold>
     )
   }
-  if (status === "checking" || authPhase === "unknown") {
+  if (effectiveStatus === "checking" || authPhase === "unknown") {
     return (
       <AuthScaffold layout="centered">
         <div data-android-startup-pending className="text-center text-body text-ink-soft">正在检测服务器连接...</div>
@@ -125,84 +136,89 @@ export function AppRoutes() {
         <div data-android-startup-pending aria-hidden="true" hidden />
       )}
       <Routes>
-      {DevDesignSystemPage && (
-        <Route
-          path="/dev/design-system"
-          element={
-            <Suspense fallback={<div className="p-8 text-body text-ink-soft">加载设计系统活展板…</div>}>
-              <DevDesignSystemPage />
-            </Suspense>
-          }
-        />
-      )}
-      <Route path="/setup" element={<ServerSetupPage />} />
-      <Route path="/login" element={<LoginPage />} />
-      <Route path="/register" element={<RegisterPage />} />
-      <Route path="/terms" element={<LegalPage doc="terms" />} />
-      <Route path="/privacy" element={<LegalPage doc="privacy" />} />
-      <Route path="/onboarding" element={<RequireServer><OnboardingPage /></RequireServer>} />
-      {/* 02.05.02 方案 1 纯 2 字主路由：/ 今日、/library 资料、/practice 刷题、/notes 笔记、/analytics 学情 */}
-      <Route path="/" element={<RequireServer><DashboardPage /></RequireServer>} />
-      <Route path="/home" element={<Navigate to="/" replace />} />
-      <Route path="/library" element={<RequireServer><LibraryHubPage /></RequireServer>} />
-      <Route path="/practice" element={<RequireServer><PracticeHubPage /></RequireServer>} />
-      <Route path="/errors" element={<Navigate to="/practice?tab=errors" replace />} />
-      <Route path="/chat" element={<LegacyHubRedirect to="/tina" />} />
-      <Route path="/tina" element={<RequireServer><DialogueFirstPage /></RequireServer>} />
-      <Route path="/notes" element={<RequireServer><NotesPage /></RequireServer>} />
-      <Route path="/notes/new" element={<RequireServer><NoteEditorPage /></RequireServer>} />
-      <Route path="/notes/:noteId/edit" element={<RequireServer><NoteEditorPage /></RequireServer>} />
-      <Route path="/notes/:noteId" element={<RequireServer><NoteDetailPage /></RequireServer>} />
-      <Route path="/knowledge" element={<Navigate to="/library" replace />} />
-      <Route path="/knowledge/doc/:docId" element={<RequireServer><DocumentViewPage /></RequireServer>} />
-      <Route path="/knowledge/upload" element={<RequireServer><UploadPage /></RequireServer>} />
-      <Route path="/calendar" element={<RequireServer><CalendarPage /></RequireServer>} />
-      <Route path="/tasks" element={<LegacyHubRedirect to="/calendar" />} />
-      <Route path="/analytics" element={<RequireServer><LearningAnalyticsPage /></RequireServer>} />
-      <Route path="/analytics/report" element={<RequireServer><LearningReportPage /></RequireServer>} />
-      <Route path="/analytics/report/:reportId" element={<RequireServer><LearningReportPage /></RequireServer>} />
-      <Route path="/training/targeted/*" element={<RequireServer><TargetedTrainingPage /></RequireServer>} />
-      <Route path="/achievements" element={<Navigate to="/analytics" replace />} />
-      <Route path="/plans" element={<Navigate to="/" replace />} />
-      <Route path="/profile" element={<RequireServer><ProfilePage /></RequireServer>} />
-      <Route path="/settings" element={<RequireServer><SettingsPage /></RequireServer>} />
-      <Route path="/settings/prompts/:category?/:name?" element={<RequireServer><PromptsPage /></RequireServer>} />
-      {/* 插件是独立一级页面；老路径 /settings/plugins 兜底重定向（别让书签 404） */}
-      <Route path="/plugins" element={<RequireServer><PluginsPage /></RequireServer>} />
-        <Route path="/plugins/market" element={<RequireServer><PluginMarketPage /></RequireServer>} />
-      {/* C2 插件页面（P3）：/plugins/:pluginId/page 取第一个页面，兼容省略 pageName */}
-      <Route path="/plugins/:pluginId/page" element={<RequireServer><PluginPage /></RequireServer>} />
-      <Route path="/plugins/:pluginId/page/:pageName" element={<RequireServer><PluginPage /></RequireServer>} />
-      <Route path="/settings/plugins" element={<Navigate to="/plugins" replace />} />
-      {/* ─── 学习：学习首页 / 章节关卡 / 刷题记录 ─── */}
-      <Route path="/study" element={<LegacyHubRedirect to="/library" defaultTab="studying" />} />
-      <Route path="/study/graph" element={<RequireServer><StudyGraphPage /></RequireServer>} />
-      <Route path="/study/workspace/:docId" element={<RequireServer><StudyWorkspacePage /></RequireServer>} />
-      <Route path="/study/chapter/:planId" element={<RequireServer><StudyPlanPage /></RequireServer>} />
-      <Route path="/study/history/:planId" element={<RequireServer><StudyHistoryPage /></RequireServer>} />
-      <Route path="/study/practice" element={<LegacyHubRedirect to="/practice" />} />
-      <Route path="/quiz" element={<LegacyHubRedirect to="/library" />} />
-      {/* 旧路径兜底：刷题、章节关卡都搬到了 /study 下，老链接不能 404 */}
-      <Route path="/quiz/practice" element={<Navigate to="/practice" replace />} />
-      <Route path="/quiz/ongoing" element={<Navigate to="/practice" replace />} />
-      <Route path="/quiz/study-plan/:planId" element={<LegacyStudyPlanRedirect />} />
-      <Route path="/quiz/group/:groupId" element={<RequireServer><QuizGroupDetailPage /></RequireServer>} />
-      <Route path="/quiz/doc/:docId" element={<RequireServer><QuizDocDetailPage /></RequireServer>} />
-      <Route path="/quiz/doc/:docId/questions" element={<RequireServer><QuizQuestionListPage /></RequireServer>} />
-      <Route path="/quiz/question/:questionId" element={<RequireServer><QuizQuestionDetailPage /></RequireServer>} />
-      <Route path="/quiz/session" element={<RequireServer><QuizPage /></RequireServer>} />
+        {DevDesignSystemPage && (
+          <Route
+            path="/dev/design-system"
+            element={
+              <Suspense fallback={<div className="p-8 text-body text-ink-soft">加载设计系统活展板…</div>}>
+                <DevDesignSystemPage />
+              </Suspense>
+            }
+          />
+        )}
+        <Route path="/setup" element={<ServerSetupPage />} />
+        <Route path="/login" element={<LoginPage />} />
+        <Route path="/register" element={<RegisterPage />} />
+        <Route path="/terms" element={<LegalPage doc="terms" />} />
+        <Route path="/privacy" element={<LegalPage doc="privacy" />} />
+        <Route path="/onboarding" element={<RequireServer><OnboardingPage /></RequireServer>} />
+
+        {/* 旧路径与别名重定向（置于持久壳层之外，避免重定向期间触发壳层切换动画） */}
+        <Route path="/home" element={<Navigate to="/" replace />} />
+        <Route path="/errors" element={<Navigate to="/practice?tab=errors" replace />} />
+        <Route path="/chat" element={<LegacyHubRedirect to="/tina" />} />
+        <Route path="/knowledge" element={<Navigate to="/library" replace />} />
+        <Route path="/tasks" element={<LegacyHubRedirect to="/calendar" />} />
+        <Route path="/achievements" element={<Navigate to="/analytics" replace />} />
+        <Route path="/plans" element={<Navigate to="/" replace />} />
+        <Route path="/settings/plugins" element={<Navigate to="/plugins" replace />} />
+        <Route path="/study" element={<LegacyHubRedirect to="/library" defaultTab="studying" />} />
+        <Route path="/study/practice" element={<LegacyHubRedirect to="/practice" />} />
+        <Route path="/quiz" element={<LegacyHubRedirect to="/library" />} />
+        <Route path="/quiz/practice" element={<Navigate to="/practice" replace />} />
+        <Route path="/quiz/ongoing" element={<Navigate to="/practice" replace />} />
+        <Route path="/quiz/study-plan/:planId" element={<LegacyStudyPlanRedirect />} />
         <Route path="/exam-papers" element={<Navigate to="/library?tab=papers" replace />} />
-        <Route path="/exam-papers/:documentId" element={<RequireServer><ExamPaperOverviewPageRoute /></RequireServer>} />
-        <Route path="/exam-papers/:documentId/paper" element={<RequireServer><ExamPaperDetailPageRoute /></RequireServer>} />
-      <Route path="/question-gen" element={<Navigate to="/library" replace />} />
-      <Route path="/question-gen/doc/:documentId" element={<RequireServer><QuestionGenDocPage /></RequireServer>} />
-      <Route path="/companion" element={<Navigate to="/library" replace />} />
-      <Route path="/companion/doc/:docId" element={<RequireServer><CompanionReadPage /></RequireServer>} />
-      <Route path="/doc-parse" element={<RequireServer><DocParsePage /></RequireServer>} />
-      <Route path="/settings/diagnostics" element={<Navigate to="/settings" replace />} />
-      <Route path="*" element={<Navigate to={isServerConfigured() ? "/" : "/setup"} replace />} />
+        <Route path="/question-gen" element={<Navigate to="/library" replace />} />
+        <Route path="/companion" element={<Navigate to="/library" replace />} />
+        <Route path="/settings/diagnostics" element={<Navigate to="/settings" replace />} />
+
+        {/* 持久认证守卫与壳层：跨页面保持 Sidebar / Topbar / MobileTabBar / TinaCompanionRail 常驻不卸载 */}
+        <Route element={<RequireServer><PersistentAppShellLayout /></RequireServer>}>
+          {/* 02.05.02 方案 1 纯 2 字主路由：/ 今日、/library 资料、/practice 刷题、/notes 笔记、/analytics 学情 */}
+          <Route path="/" element={<DashboardPage />} />
+          <Route path="/library" element={<LibraryHubPage />} />
+          <Route path="/practice" element={<PracticeHubPage />} />
+          <Route path="/tina" element={<DialogueFirstPage />} />
+          <Route path="/notes" element={<NotesPage />} />
+          <Route path="/notes/new" element={<NoteEditorPage />} />
+          <Route path="/notes/:noteId/edit" element={<NoteEditorPage />} />
+          <Route path="/notes/:noteId" element={<NoteDetailPage />} />
+          <Route path="/knowledge/doc/:docId" element={<DocumentViewPage />} />
+          <Route path="/knowledge/upload" element={<UploadPage />} />
+          <Route path="/calendar" element={<CalendarPage />} />
+          <Route path="/analytics" element={<LearningAnalyticsPage />} />
+          <Route path="/analytics/report" element={<LearningReportPage />} />
+          <Route path="/analytics/report/:reportId" element={<LearningReportPage />} />
+          <Route path="/training/targeted/*" element={<TargetedTrainingPage />} />
+          <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/settings/prompts/:category?/:name?" element={<PromptsPage />} />
+          {/* 插件是独立一级页面 */}
+          <Route path="/plugins" element={<PluginsPage />} />
+          <Route path="/plugins/market" element={<PluginMarketPage />} />
+          {/* C2 插件页面（P3）：/plugins/:pluginId/page 取第一个页面，兼容省略 pageName */}
+          <Route path="/plugins/:pluginId/page" element={<PluginPage />} />
+          <Route path="/plugins/:pluginId/page/:pageName" element={<PluginPage />} />
+          {/* ─── 学习：学习首页 / 章节关卡 / 刷题记录 ─── */}
+          <Route path="/study/graph" element={<StudyGraphPage />} />
+          <Route path="/study/workspace/:docId" element={<StudyWorkspacePage />} />
+          <Route path="/study/chapter/:planId" element={<StudyPlanPage />} />
+          <Route path="/study/history/:planId" element={<StudyHistoryPage />} />
+          <Route path="/quiz/group/:groupId" element={<QuizGroupDetailPage />} />
+          <Route path="/quiz/doc/:docId" element={<QuizDocDetailPage />} />
+          <Route path="/quiz/doc/:docId/questions" element={<QuizQuestionListPage />} />
+          <Route path="/quiz/question/:questionId" element={<QuizQuestionDetailPage />} />
+          <Route path="/quiz/session" element={<QuizPage />} />
+          <Route path="/exam-papers/:documentId" element={<ExamPaperOverviewPageRoute />} />
+          <Route path="/exam-papers/:documentId/paper" element={<ExamPaperDetailPageRoute />} />
+          <Route path="/question-gen/doc/:documentId" element={<QuestionGenDocPage />} />
+          <Route path="/companion/doc/:docId" element={<CompanionReadPage />} />
+          <Route path="/doc-parse" element={<DocParsePage />} />
+        </Route>
+
+        <Route path="*" element={<Navigate to={isServerConfigured() ? "/" : "/setup"} replace />} />
       </Routes>
     </>
   )
 }
-

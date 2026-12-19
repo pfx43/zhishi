@@ -6,7 +6,7 @@
  * - 每个 mode 的具体内容由 canvas/ 下独立组件实现，统一收 CanvasCommonProps
  * - 壳层把 onAskTina 透传下去，画布里的「帮我讲/查/出题」会追加到左侧对话
  *
- * 动画只用 CSS：容器宽度 transition，模式内容 animate-page-in 重挂载。
+ * 动画只用 CSS：容器宽度 transition，模式内容 animate-content-reveal 柔和淡入。
  */
 
 import { useEffect, useRef, useState } from "react"
@@ -53,7 +53,7 @@ export type TinaCanvasPanelProps = {
 /** 画布内容骨架屏：只在资料首刷时出现，避免画布置于「空数据」状态闪一下 */
 function CanvasSkeleton() {
   return (
-    <div className="space-y-2.5 animate-page-in" aria-label="画布加载中" role="status">
+    <div className="space-y-2.5 animate-content-reveal" aria-label="画布加载中" role="status">
       <div className="h-4 w-24 animate-pulse rounded bg-surface-soft" />
       <div className="grid grid-cols-2 gap-2.5">
         {Array.from({ length: 4 }).map((_, i) => (
@@ -332,7 +332,7 @@ export function TinaCanvasPanel({
           {docsLoading && docs.length === 0 && mode !== "more" ? (
             <CanvasSkeleton />
           ) : (
-            <div key={mode} className={cn("animate-page-in", mode === "quiz" && "h-full min-h-0")}>
+            <div key={mode} className={cn("animate-content-reveal", mode === "quiz" && "h-full min-h-0")}>
               {renderCanvas()}
             </div>
           )}

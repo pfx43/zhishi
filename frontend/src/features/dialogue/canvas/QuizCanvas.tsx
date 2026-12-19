@@ -421,7 +421,7 @@ export function QuizCanvas({
   const effectivePhase: Phase = phase === "run" && !session ? "landing" : phase
 
   return (
-    <div key={effectivePhase} className="h-full min-h-[220px] animate-page-in">
+    <div key={effectivePhase} className="h-full min-h-[220px] animate-content-reveal">
       {effectivePhase === "landing" ? (
         <LandingView
           docs={docs}
@@ -440,7 +440,7 @@ export function QuizCanvas({
       ) : null}
 
       {effectivePhase === "mode" ? (
-        <div className="animate-page-in pb-2">
+        <div className="pb-2">
           <div className="mb-3 flex items-start gap-2">
             <button
               type="button"
@@ -503,7 +503,7 @@ export function QuizCanvas({
       ) : null}
 
       {effectivePhase === "paper" ? (
-        <div className="animate-page-in pb-2">
+        <div className="pb-2">
           <div className="mb-3 flex items-start gap-2">
             <button
               type="button"
@@ -557,7 +557,7 @@ export function QuizCanvas({
       ) : null}
 
       {effectivePhase === "paperSetup" && paperDocId ? (
-        <div className="animate-page-in pb-2">
+        <div className="pb-2">
           <div className="mb-3 flex items-start gap-2">
             <button
               type="button"

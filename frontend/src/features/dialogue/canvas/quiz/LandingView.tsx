@@ -57,7 +57,7 @@ export function LandingView({
   const busy = Boolean(loadingSessionId)
 
   return (
-    <div className="animate-page-in pb-2">
+    <div className="pb-2">
       <div className="mb-3 flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="font-display text-display-m text-ink-primary">刷题</div>

@@ -5,6 +5,7 @@
 .study-calendar-layout {
   height: 100%;
   overflow-y: auto;
+  scrollbar-gutter: stable;
 }
 
 .study-calendar-layout > aside {
@@ -26,6 +27,7 @@
   .study-calendar-layout > aside,
   .study-calendar-layout > section {
     overflow-y: auto;
+    scrollbar-gutter: stable;
   }
 }
 

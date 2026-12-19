@@ -126,7 +126,6 @@
   .textLayer ::selection {
     color: transparent !important;
     background: color-mix(in srgb, var(--sea) 26%, transparent) !important;
-    background: color-mix(in srgb, var(--sea) 26%, transparent) !important;
   }
 
   /* 触屏设备（iPhone / iPad）全局输入框字号护栏：防止 iOS WKWebView/Safari 聚焦自动放大页面 */
@@ -189,24 +188,7 @@
     }
   }
 
-  /* Apple HIG 减弱动态效果：抑制空间位移动效，保留温和透明度状态反馈 */
-  @media (prefers-reduced-motion: reduce) {
-    *,
-    *::before,
-    *::after {
-      scroll-behavior: auto !important;
-      transition-property: opacity, color, background-color, border-color, fill, stroke !important;
-      transition-duration: 120ms !important;
-      transition-timing-function: ease !important;
-      transition-delay: 0ms !important;
-      --tw-enter-translate-x: 0px !important;
-      --tw-enter-translate-y: 0px !important;
-      --tw-enter-scale: 1 !important;
-      --tw-exit-translate-x: 0px !important;
-      --tw-exit-translate-y: 0px !important;
-      --tw-exit-scale: 1 !important;
-    }
-  }
+  /* 保留极简减弱动效兜底，详细动效降级集中于文件底部统一块 */
 
   /* 纯净微层次背景（替代旧宣纸黄渐变） */
   .bg-paper-gradient {
@@ -337,35 +319,59 @@
    现代克制微动效体系
    ============================================================ */
 
-/* 页面切换柔和淡入 */
+/* 页面切换柔和淡入（兼容旧子面板引用，收敛为极轻位移） */
 @keyframes page-in {
-  from { opacity: 0; transform: translateY(5px); }
-  to   { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
 }
 .animate-page-in {
-  animation: page-in 190ms var(--ease-out-expo) both;
+  animation: page-in var(--dur-tab-switch) var(--ease-out-snappy) both;
 }
 
 @keyframes page-tab {
-  from { opacity: 0.92; }
-  to { opacity: 1; }
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
 }
 @keyframes page-push {
-  from { opacity: 0; transform: translateX(12px); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0; transform: translateX(14px); }
+  to   { opacity: 1; transform: none; }
 }
 @keyframes page-pop {
-  from { opacity: 0; transform: translateX(-10px); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0; transform: translateX(-12px); }
+  to   { opacity: 1; transform: none; }
 }
 @keyframes page-modal {
   from { opacity: 0; transform: scale(0.985); }
-  to { opacity: 1; transform: none; }
+  to   { opacity: 1; transform: none; }
 }
-.animate-page-tab { animation: page-tab var(--dur-tab-switch) ease-out both; }
+.animate-page-tab { animation: page-tab var(--dur-tab-switch) var(--ease-out-snappy) both; }
 .animate-page-push { animation: page-push var(--dur-push) var(--ease-fluid) both; }
 .animate-page-pop { animation: page-pop var(--dur-pop) var(--ease-fluid) both; }
 .animate-page-modal { animation: page-modal var(--dur-enter) var(--ease-out-snappy) both; }
+
+/* 加载骨架 -> 真实内容柔和交叉淡入 & 页内轻量错峰入场 */
+@keyframes content-reveal {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+.animate-content-reveal {
+  animation: content-reveal var(--dur-content-reveal) var(--ease-out-snappy) both;
+}
+
+@keyframes stagger-item-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: none; }
+}
+.animate-stagger-item {
+  animation: stagger-item-in var(--dur-content-reveal) var(--ease-out-snappy) both;
+  animation-delay: calc(min(var(--stagger-index, 0), 5) * var(--dur-stagger-step));
+}
+
+/* SegmentedTabs 滑动激活胶囊 */
+.segmented-tab-pill {
+  transition: transform var(--dur-normal) var(--ease-fluid), width var(--dur-normal) var(--ease-fluid), opacity var(--dur-micro) var(--ease-out-snappy);
+  will-change: transform, width;
+}
 
 @keyframes day-next {
   from { opacity: 0; transform: translateX(6px); }
@@ -490,14 +496,13 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
   animation: msg-in 180ms var(--ease-out-expo) both;
 }
 
-/* 完成绿勾弹性反馈 */
+/* 完成绿勾克制确认（去掉过冲回弹，保持静水流体手感） */
 @keyframes check-pop {
-  0%   { opacity: 0; transform: scale(0.65); }
-  65%  { opacity: 1; transform: scale(1.08); }
-  100% { opacity: 1; transform: scale(1); }
+  from { opacity: 0; transform: scale(0.88); }
+  to   { opacity: 1; transform: scale(1); }
 }
 .animate-check-pop {
-  animation: check-pop 280ms var(--ease-spring) both;
+  animation: check-pop var(--dur-enter) var(--ease-out-snappy) both;
 }
 
 /* ─── 学习工作台：精修版「书封打开 → 目录滑出 → 编排卡撑开」空间过渡 ─── */
@@ -1059,11 +1064,11 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
 .md-report-reading tbody tr:hover { background: var(--surface-hover); }
 
 /* The showcase can apply the same route fallback without changing the OS preference. */
-.motion-preview-reduced :is(.animate-page-tab, .animate-page-push, .animate-page-pop, .animate-page-modal) {
+.motion-preview-reduced :is(.animate-page-tab, .animate-page-push, .animate-page-pop, .animate-page-modal, .animate-content-reveal, .animate-stagger-item) {
   animation: fade-in 120ms ease both;
   transform: none;
 }
-.motion-preview-reduced :is(.motion-panel-preview, .liquid-tab-pill) {
+.motion-preview-reduced :is(.motion-panel-preview, .liquid-tab-pill, .segmented-tab-pill) {
   transition: opacity 120ms ease;
 }
 .motion-preview-reduced button:active {
@@ -1071,12 +1076,30 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
   --tw-scale-y: 1;
 }
 
+/* Apple HIG 减弱动态效果：统一收口为单一降级块，取消位移动效并保留温和透明度/颜色状态反馈 */
 @media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    transition-property: opacity, color, background-color, border-color, fill, stroke !important;
+    transition-duration: 120ms !important;
+    transition-timing-function: ease !important;
+    transition-delay: 0ms !important;
+    --tw-enter-translate-x: 0px !important;
+    --tw-enter-translate-y: 0px !important;
+    --tw-enter-scale: 1 !important;
+    --tw-exit-translate-x: 0px !important;
+    --tw-exit-translate-y: 0px !important;
+    --tw-exit-scale: 1 !important;
+  }
   .animate-page-in,
   .animate-page-tab,
   .animate-page-push,
   .animate-page-pop,
   .animate-page-modal,
+  .animate-content-reveal,
+  .animate-stagger-item,
   .animate-day-next,
   .animate-day-prev,
   .animate-context-fade,
@@ -1088,6 +1111,7 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
   .bottom-sheet-overlay[data-state="open"],
   .bottom-sheet[data-state="open"] {
     animation: fade-in 120ms ease both;
+    animation-delay: 0ms !important;
     transform: none;
   }
   .sheet-exit,
@@ -1133,7 +1157,10 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
   .stream-caret,
   .stream-ink-char,
   .task-slip,
-  .task-agent-line {
+  .task-agent-line,
+  .orchestrating-card,
+  .orchestrating-card::before,
+  .orchestrating-card::after {
     animation: none !important;
   }
   .tina-think-q {
@@ -1267,10 +1294,4 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
   position: relative;
   z-index: 2;
 }
-@media (prefers-reduced-motion: reduce) {
-  .orchestrating-card,
-  .orchestrating-card::before,
-  .orchestrating-card::after {
-    animation: none;
-  }
-}
+/* (已并入上方统一的 prefers-reduced-motion 降级块) */

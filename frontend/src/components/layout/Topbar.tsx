@@ -62,8 +62,8 @@ export function Topbar() {
     location.pathname.startsWith("/exam-papers") ||
     location.pathname.startsWith("/plugins/")
 
-  // Tina 工作区自带标题和对话操作。Electron 窗栏已提供全局入口。
-  if (location.pathname.toLowerCase().replace(/\/+$/, "") === TINA_PATH || (isDesktopShell && hideTitle)) {
+  // Tina 工作区自带标题和对话操作，保持独立沉浸；其余桌面路由统一保留 48px 顶栏槽位，避免 Electron 主/子路由切页上下跳动 48px。
+  if (location.pathname.toLowerCase().replace(/\/+$/, "") === TINA_PATH) {
     return null
   }
 

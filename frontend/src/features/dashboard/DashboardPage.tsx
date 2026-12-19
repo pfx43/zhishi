@@ -38,6 +38,7 @@ import { refreshSchedule, useSchedule } from "@/features/calendar/useSchedule"
 import { WeekRhythmStrip } from "@/features/calendar/WeekRhythmStrip"
 import { useDayMotion } from "@/features/calendar/useDayMotion"
 import { useAuth } from "@/context/AuthContext"
+import { getPageCache, setPageCache } from "@/lib/pageCache"
 import { analyticsApi, authApi, profileApi, tasksApi } from "@/lib/api"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { isTodayTasksSnapshot, noticeTodayTasks, TASKS_EVENT } from "@/lib/taskNotify"
@@ -76,6 +77,15 @@ export function DashboardPage() {
   return <DashboardWorkspace key={JSON.stringify([identity.account, identity.api?.generation])} {...identity} />
 }
 
+type DashboardCache = {
+  today?: TodayTasksResult
+  day?: string
+  activity: ActivityStats | null
+  streak: StreakStats | null
+  stats: LearningStats | null
+  goalText: string
+}
+
 function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdentity>) {
   const navigate = useNavigate()
   const { user } = useAuth()
@@ -86,7 +96,9 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
   const [weekAnchor, setWeekAnchor] = useState(taskDayISO)
   const weekStart = monday(weekAnchor)
   const schedule = useSchedule(api, weekStart, shift(weekStart, 6))
-  if (monday(schedule.today) !== weekStart) setWeekAnchor(schedule.today)
+  useEffect(() => {
+    if (monday(schedule.today) !== weekStart) setWeekAnchor(schedule.today)
+  }, [schedule.today, weekStart])
   const selected = selectedDay ?? schedule.today
   const { animateSelection, dayMotionClass } = useDayMotion(selected)
   function selectDay(date: string) {
@@ -103,17 +115,21 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
   const current = () => mounted.current && (!api || api.isCurrent())
   const history = useTaskHistory(useHistory, 7, account ?? "", schedule.today, () => refreshSchedule(api, current))
 
-  const [snapshot, setSnapshot] = useState<{ data: TodayTasksResult; day: string }>()
+  const cacheKey = `dashboard:${account ?? "anon"}:${schedule.today}`
+  const cached = getPageCache<DashboardCache>(cacheKey)
+  const [snapshot, setSnapshot] = useState<{ data: TodayTasksResult; day: string } | undefined>(
+    cached?.today && cached.day ? { data: cached.today, day: cached.day } : undefined,
+  )
   const snapshotRevision = useRef(0)
   const effectiveDay = useRef(schedule.today)
   useLayoutEffect(() => { effectiveDay.current = schedule.today }, [schedule.today])
   const today = snapshot?.day === schedule.today ? snapshot.data : undefined
   const setToday = (data: TodayTasksResult) => setSnapshot({ data, day: effectiveDay.current })
-  const [activity, setActivity] = useState<ActivityStats | null>(null)
-  const [streak, setStreak] = useState<StreakStats | null>(null)
-  const [stats, setStats] = useState<LearningStats | null>(null)
-  const [goalText, setGoalText] = useState("")
-  const [loading, setLoading] = useState(true)
+  const [activity, setActivity] = useState<ActivityStats | null>(cached?.activity ?? null)
+  const [streak, setStreak] = useState<StreakStats | null>(cached?.streak ?? null)
+  const [stats, setStats] = useState<LearningStats | null>(cached?.stats ?? null)
+  const [goalText, setGoalText] = useState(cached?.goalText ?? "")
+  const [loading, setLoading] = useState(!cached?.today)
   const [promptInput, setPromptInput] = useState("")
   const [moreOpen, setMoreOpen] = useState(false)
   const pluginPages = usePluginNav(moreOpen)?.items ?? []
@@ -137,6 +153,18 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
       }),
     [],
   )
+
+  useEffect(() => {
+    if (!today && !goalText && !activity && !streak && !stats) return
+    setPageCache<DashboardCache>(cacheKey, {
+      today: snapshot?.data,
+      day: snapshot?.day,
+      activity,
+      streak,
+      stats,
+      goalText,
+    })
+  }, [cacheKey, snapshot, today, activity, streak, stats, goalText])
 
   useEffect(() => {
     const onTasks = (ev: Event) => {
@@ -607,18 +635,19 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
               {selectedDayStatus}
               {viewingToday && loading ? (
                 <div className="space-y-3 border-t border-line-light pt-3">
-                  <Skeleton className="h-12 w-full rounded-xl" />
-                  <Skeleton className="h-12 w-full rounded-xl" />
+                  <Skeleton className="h-[52px] w-full rounded-xl" />
+                  <Skeleton className="h-[52px] w-full rounded-xl" />
+                  <Skeleton className="h-[52px] w-full rounded-xl" />
                 </div>
               ) : viewingToday && visibleTasks.length === 0 ? (
-                <div className="flex items-center justify-between gap-4 border-t border-line-light py-4 text-[13.5px] text-ink-soft">
+                <div className="animate-content-reveal flex items-center justify-between gap-4 border-t border-line-light py-4 text-[13.5px] text-ink-soft">
                   <span>暂无待办任务，打开讲义或完成练习即可积累学习记录。</span>
                   <Link to="/library" className="shrink-0 font-medium text-sea hover:underline">
                     前往资料 →
                   </Link>
                 </div>
               ) : visibleTasks.length > 0 && (
-                <div className="divide-y divide-line-light border-t border-line-light">{taskRows}</div>
+                <div className="animate-content-reveal divide-y divide-line-light border-t border-line-light">{taskRows}</div>
               )}
             </div>
           </section>

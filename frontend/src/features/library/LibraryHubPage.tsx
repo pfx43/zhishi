@@ -663,9 +663,14 @@ export function LibraryHubPage() {
         )}
 
         {loading && visibleUploads.length === 0 ? (
-          <Skeleton role="status" aria-label="正在加载资料" className="h-14" />
+          <div role="status" aria-label="正在加载资料" className="divide-y divide-line-light border-t border-line-light">
+            <Skeleton className="my-2.5 h-[54px] w-full rounded-xl" />
+            <Skeleton className="my-2.5 h-[54px] w-full rounded-xl" />
+            <Skeleton className="my-2.5 h-[54px] w-full rounded-xl" />
+            <Skeleton className="my-2.5 h-[54px] w-full rounded-xl" />
+          </div>
         ) : filteredDocs.length > 0 || visibleUploads.length > 0 ? (
-          <InsetGroup title={filter === "全部" ? "全部资料" : filter} rightHint={`${filteredDocs.length} 份`} className={cn(RESPONSIVE_LIST, "tabular-nums")}>
+          <InsetGroup title={filter === "全部" ? "全部资料" : filter} rightHint={`${filteredDocs.length} 份`} className={cn(RESPONSIVE_LIST, "animate-content-reveal tabular-nums")}>
             {visibleUploads.map((upload) => (
               <div key={upload.id} role="status" aria-busy="true">
                 <InsetRow

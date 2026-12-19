@@ -4,6 +4,7 @@ import type { PropsWithChildren } from "react"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { addPendingUpload, listPendingUploads } from "@/features/knowledge-base/pendingUploads"
+import { clearPageCache } from "@/lib/pageCache"
 import { LibraryHubPage } from "./LibraryHubPage"
 
 const api = vi.hoisted(() => ({
@@ -84,6 +85,7 @@ async function moreButton(name: string, surface: "dialog" | "menu") {
 describe("LibraryHubPage", () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    clearPageCache()
     api.listCollections.mockResolvedValue({ collections: [mainCollection] })
     api.listDocuments.mockResolvedValue({ documents: [book] })
     api.listGroups.mockResolvedValue({ groups: [] })

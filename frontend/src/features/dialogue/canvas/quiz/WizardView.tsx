@@ -113,7 +113,7 @@ export function WizardView({
   }
 
   return (
-    <div className="animate-page-in pb-2">
+    <div className="pb-2">
       <div className="mb-3 flex items-start gap-2">
         <button
           type="button"
@@ -139,7 +139,7 @@ export function WizardView({
 
       <div
         key={safeStep}
-        className="animate-page-in mt-3 rounded-2xl border border-line-soft bg-paper p-4"
+        className="animate-content-reveal mt-3 rounded-2xl border border-line-soft bg-paper p-4"
       >
         <div className="mb-3 flex items-start gap-2.5">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-sea-subtle text-sea">

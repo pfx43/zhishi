@@ -2,7 +2,7 @@
  * 对话优先首页的 2x2 快捷卡片：学习 / 刷题 / 资料 / 更多。
  *
  * 只负责「点哪张卡打开哪个画布」，不碰数据；点击后由壳层 openMode()。
- * 动画只用 CSS（animate-page-in + transition），不引 framer-motion。
+ * 动画只用 CSS（animate-content-reveal + transition），不引 framer-motion。
  */
 
 import { ArrowUpRight, BookOpen, CheckSquare, Library, MoreHorizontal } from "lucide-react"
@@ -76,7 +76,7 @@ export function QuickCards({
             style={{ animationDelay: `${index * 40}ms` }}
             className={cn(
               "group relative overflow-hidden rounded-xl border border-line-soft bg-surface p-3.5 text-left",
-              "shadow-xs transition-[background-color,border-color,color,box-shadow] duration-200 animate-page-in",
+              "shadow-xs transition-[background-color,border-color,color,box-shadow] duration-200 animate-content-reveal",
               "hover:-translate-y-0.5 hover:border-sea/40 hover:shadow-sm",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea/30",
               "sm:p-4",

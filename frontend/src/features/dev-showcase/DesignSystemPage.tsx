@@ -195,9 +195,9 @@ const MOTION_TABS = [
 
 const MOTION_LABELS: Record<RouteTransitionKind, string> = {
   none: "初始页面",
-  tab: "Tab · 0px · 90ms",
-  push: "Push · +12px · 200ms",
-  pop: "Pop · −10px · 170ms",
+  tab: "Tab · +4px↑ · 150ms",
+  push: "Push · +14px · 220ms",
+  pop: "Pop · −12px · 170ms",
   modal: "Modal · 0.985× · 200ms",
 }
 

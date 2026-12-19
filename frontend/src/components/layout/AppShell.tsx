@@ -1,5 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react"
-import { useLocation } from "react-router-dom"
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react"
+import { Outlet, useLocation } from "react-router-dom"
 
 import { Sidebar } from "./Sidebar"
 import { Topbar } from "./Topbar"
@@ -13,8 +24,7 @@ import { useRouteTransitionKind, type RouteTransitionKind } from "@/lib/routeMot
 import { cn } from "@/lib/utils"
 import { MorningRolloverModal } from "@/features/calendar/MorningRolloverModal"
 
-interface AppShellProps {
-  children: ReactNode
+export interface AppShellConfig {
   /** 主内容区最大宽度 px，null 表示全宽 */
   maxWidth?: number | null
   /** 是否禁用横向内边距（如全宽伴读/图谱页） */
@@ -23,6 +33,47 @@ interface AppShellProps {
   mobileSurface?: "grouped" | "paper"
   /** 是否隐藏移动端底部悬浮双岛（如沉浸式考试/刷题态） */
   hideMobileBar?: boolean
+}
+
+interface AppShellProps extends AppShellConfig {
+  children: ReactNode
+}
+
+const DEFAULT_SHELL_CONFIG: Required<AppShellConfig> = {
+  maxWidth: 1040,
+  noPadding: false,
+  mobileSurface: "grouped",
+  hideMobileBar: false,
+}
+
+type ShellRegistryEntry = {
+  id: string
+  config: Required<AppShellConfig>
+}
+
+interface PersistentShellContextValue {
+  register: (id: string, config: Required<AppShellConfig>) => void
+  unregister: (id: string) => void
+}
+
+const PersistentShellContext = createContext<PersistentShellContextValue | null>(null)
+
+function normalizeShellConfig(config: AppShellConfig): Required<AppShellConfig> {
+  return {
+    maxWidth: config.maxWidth === undefined ? DEFAULT_SHELL_CONFIG.maxWidth : config.maxWidth,
+    noPadding: config.noPadding ?? DEFAULT_SHELL_CONFIG.noPadding,
+    mobileSurface: config.mobileSurface ?? DEFAULT_SHELL_CONFIG.mobileSurface,
+    hideMobileBar: config.hideMobileBar ?? DEFAULT_SHELL_CONFIG.hideMobileBar,
+  }
+}
+
+function configsEqual(a: Required<AppShellConfig>, b: Required<AppShellConfig>): boolean {
+  return (
+    a.maxWidth === b.maxWidth &&
+    a.noPadding === b.noPadding &&
+    a.mobileSurface === b.mobileSurface &&
+    a.hideMobileBar === b.hideMobileBar
+  )
 }
 
 const IMMERSIVE_ROUTES = ["/quiz/session", "/companion", "/tina", "/chat", "/onboarding", "/login", "/register", "/setup"]
@@ -35,25 +86,42 @@ function RouteContent({ children, maxWidth, noPadding, pathname, transition }: {
   transition: RouteTransitionKind
 }) {
   const contentRef = useRef<HTMLDivElement>(null)
+  const activeClassRef = useRef<string | null>(null)
 
   useLayoutEffect(() => {
     const content = contentRef.current
-    if (!content || transition === "none") return
+    if (!content) return
+
+    const previousClass = activeClassRef.current
+    if (previousClass) {
+      content.classList.remove(previousClass)
+      activeClassRef.current = null
+    }
+
+    if (transition === "none") return
 
     const motionClass = `animate-page-${transition}`
     const finish = (event: AnimationEvent) => {
       // Release the filled transform so fixed descendants return to viewport positioning.
-      if (event.target === content) content.classList.remove(motionClass)
+      if (event.target === content) {
+        content.classList.remove(motionClass)
+        if (activeClassRef.current === motionClass) activeClassRef.current = null
+      }
     }
-    // Flush the previous class removal before applying the same animation on consecutive pushes.
-    void content.offsetWidth
+    // Only force a reflow when replaying the exact same animation class back-to-back.
+    if (previousClass === motionClass) {
+      void content.offsetWidth
+    }
     content.classList.add(motionClass)
+    activeClassRef.current = motionClass
     content.addEventListener("animationend", finish)
     return () => {
       content.classList.remove(motionClass)
+      if (activeClassRef.current === motionClass) activeClassRef.current = null
       content.removeEventListener("animationend", finish)
     }
-  }, [pathname, transition, noPadding])
+  }, [pathname, transition])
+
   return (
     <div
       ref={contentRef}
@@ -65,18 +133,12 @@ function RouteContent({ children, maxWidth, noPadding, pathname, transition }: {
   )
 }
 
-/**
- * 竹渐双端自适应骨架（Codex 无缝壳体 × Apple iOS 26 移动端 · 02.05.03）：
- * - 桌面端（≥1200px）：bg-shell 暖灰无缝底盘 + 254px 无框贴边左侧栏 + 贴右贴底、仅左上角 rounded-tl-[14px] 的连续纯白工作区 + 右侧 368px 1px 细线分栏 Tina 伴读栏
- * - 平板端（768~1199px）：60px 无框图标轨 + 自适应连续纯白工作区
- * - 移动端（<768px）：Apple iOS 26 双语法（Grouped Inset / Pure Paper）+ 底部悬浮双岛（4 Tab + 圆形相机岛）+ 框内原生 Sheet
- */
-export function AppShell({
+function AppShellFrame({
   children,
-  maxWidth = 1040,
-  noPadding = false,
-  mobileSurface = "grouped",
-  hideMobileBar = false,
+  maxWidth = DEFAULT_SHELL_CONFIG.maxWidth,
+  noPadding = DEFAULT_SHELL_CONFIG.noPadding,
+  mobileSurface = DEFAULT_SHELL_CONFIG.mobileSurface,
+  hideMobileBar = DEFAULT_SHELL_CONFIG.hideMobileBar,
 }: AppShellProps) {
   const {
     mobileMenuOpen, setMobileMenuOpen, sidebarCollapsed, setSidebarCollapsed,
@@ -121,7 +183,7 @@ export function AppShell({
   const embedded = typeof window !== "undefined" && window.self !== window.top
   if (embedded) {
     return (
-      <div className="h-full w-full overflow-y-auto scroll-thin bg-surface p-3">
+      <div className="h-full w-full overflow-y-auto scroll-thin bg-surface p-3 [scrollbar-gutter:stable]">
         <RouteContent pathname={pathname} maxWidth={maxWidth} noPadding={noPadding} transition={routeTransition}>
           {children}
         </RouteContent>
@@ -197,5 +259,91 @@ export function AppShell({
       {showMobileBar && <MobileTabBar paperSurface={mobileSurface === "paper"} />}
       {!isImmersive && !dedicatedAi && <MorningRolloverModal />}
     </div>
+  )
+}
+
+/**
+ * 持久外壳布局路由：跨页面保持 Sidebar / Topbar / MobileTabBar / TinaCompanionRail 常驻不卸载，
+ * 避免切页整壳闪动与丢失 Tina 输入/展开态；页面通过 <AppShell ...> 注册自身布局配置。
+ */
+export function PersistentAppShellLayout() {
+  const [entries, setEntries] = useState<ShellRegistryEntry[]>([])
+
+  const register = useCallback((id: string, config: Required<AppShellConfig>) => {
+    setEntries((prev) => {
+      const idx = prev.findIndex((entry) => entry.id === id)
+      if (idx >= 0 && configsEqual(prev[idx].config, config)) return prev
+      const next = prev.filter((entry) => entry.id !== id)
+      next.push({ id, config })
+      return next
+    })
+  }, [])
+
+  const unregister = useCallback((id: string) => {
+    setEntries((prev) => {
+      const next = prev.filter((entry) => entry.id !== id)
+      return next.length === prev.length ? prev : next
+    })
+  }, [])
+
+  const contextValue = useMemo<PersistentShellContextValue>(
+    () => ({ register, unregister }),
+    [register, unregister],
+  )
+
+  const activeConfig = entries.length > 0 ? entries[entries.length - 1].config : DEFAULT_SHELL_CONFIG
+
+  return (
+    <PersistentShellContext.Provider value={contextValue}>
+      <AppShellFrame
+        maxWidth={activeConfig.maxWidth}
+        noPadding={activeConfig.noPadding}
+        mobileSurface={activeConfig.mobileSurface}
+        hideMobileBar={activeConfig.hideMobileBar}
+      >
+        <Outlet />
+      </AppShellFrame>
+    </PersistentShellContext.Provider>
+  )
+}
+
+/**
+ * 竹渐双端自适应骨架（Codex 无缝壳体 × Apple iOS 26 移动端 · 02.05.03）：
+ * - 在 PersistentAppShellLayout 内时仅同步布局配置并直出正文，不重复挂载壳层
+ * - 独立渲染（如单元测试）时完整渲染双端壳层
+ */
+export function AppShell({
+  children,
+  maxWidth = DEFAULT_SHELL_CONFIG.maxWidth,
+  noPadding = DEFAULT_SHELL_CONFIG.noPadding,
+  mobileSurface = DEFAULT_SHELL_CONFIG.mobileSurface,
+  hideMobileBar = DEFAULT_SHELL_CONFIG.hideMobileBar,
+}: AppShellProps) {
+  const persistent = useContext(PersistentShellContext)
+  const id = useId()
+  const config = useMemo(
+    () => normalizeShellConfig({ maxWidth, noPadding, mobileSurface, hideMobileBar }),
+    [maxWidth, noPadding, mobileSurface, hideMobileBar],
+  )
+
+  useLayoutEffect(() => {
+    if (!persistent) return
+    persistent.register(id, config)
+    return () => persistent.unregister(id)
+  }, [persistent, id, config])
+
+  if (persistent) {
+    return <>{children}</>
+  }
+
+  return (
+    <AppShellFrame
+      maxWidth={config.maxWidth}
+      noPadding={config.noPadding}
+      mobileSurface={config.mobileSurface}
+      hideMobileBar={config.hideMobileBar}
+    >
+      {children}
+    </AppShellFrame>
   )
 }

@@ -1,3 +1,5 @@
+import { clearPageCache } from "@/lib/pageCache"
+
 const unavailable = new Set<string>()
 let generation = 0
 const listeners = new Set<() => void>()
@@ -10,6 +12,7 @@ export function subscribePlanningGeneration(listener: () => void) {
 
 export function resetPlanningCapability() {
   unavailable.clear()
+  clearPageCache()
   generation += 1
   listeners.forEach((listener) => listener())
 }

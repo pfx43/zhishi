@@ -461,7 +461,11 @@ export function PracticeHubPage() {
               <FilterPills label="资料类型" items={MATERIAL_FILTERS} value={materialFilter} onChange={setMaterialFilter} />
 
               {loadingCollections || loadingDocuments ? (
-                <Skeleton className="h-14 w-full rounded-lg" />
+                <div className="divide-y divide-line-light border-t border-line-light" aria-busy="true" aria-label="正在加载资料">
+                  <Skeleton className="my-2.5 h-[54px] w-full rounded-xl" />
+                  <Skeleton className="my-2.5 h-[54px] w-full rounded-xl" />
+                  <Skeleton className="my-2.5 h-[54px] w-full rounded-xl" />
+                </div>
               ) : visibleDocuments.length === 0 ? (
                 <div className="border-t border-line-light px-1 py-5 text-[13.5px] text-ink-soft">
                   {keyword ? "没找到这份资料，换个关键词试试" : documents.length > 0 ? "当前分区没有此类资料" : "当前分区还没有导入讲义或真题试卷"}
@@ -539,7 +543,10 @@ export function PracticeHubPage() {
             <section className="space-y-2">
               <h2 className="px-1 text-[15px] font-semibold text-ink md:px-0">错题场次与复测记录</h2>
               {loading || wrongHistory?.source !== sessions ? (
-                <p role="status" className="px-1 py-3 text-[13px] text-ink-disabled">正在汇总错题记录…</p>
+                <div role="status" aria-label="正在汇总错题记录" className="space-y-2.5 py-2">
+                  <Skeleton className="h-[52px] w-full rounded-xl" />
+                  <Skeleton className="h-[52px] w-full rounded-xl" />
+                </div>
               ) : (
                 <>
                   {reviewSessions.length > 0 && (
@@ -592,7 +599,13 @@ export function PracticeHubPage() {
                 开始薄弱专项训练
               </Button>
             </div>
-            {weakTags.length > 0 ? (
+            {loading && weakTags.length === 0 ? (
+              <div className="space-y-2.5 border-t border-line-light py-2" aria-busy="true" aria-label="正在加载薄弱考点">
+                <Skeleton className="h-[52px] w-full rounded-xl" />
+                <Skeleton className="h-[52px] w-full rounded-xl" />
+                <Skeleton className="h-[52px] w-full rounded-xl" />
+              </div>
+            ) : weakTags.length > 0 ? (
               <PracticeRows>
                 {weakTags.map((item) => (
                   <button key={item.tag} type="button" disabled={startingTargeted}

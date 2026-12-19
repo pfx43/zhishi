@@ -48,7 +48,7 @@ export function DocListPane({ docs, demo, importing, onOpen, onImport }: Props) 
   }, [docs, query])
 
   return (
-    <div className="animate-page-in">
+    <div className="animate-content-reveal">
       <div className="mb-3 flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="text-card-title font-semibold text-ink-primary">我的资料</div>

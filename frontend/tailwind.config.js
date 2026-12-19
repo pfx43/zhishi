@@ -202,23 +202,6 @@ module.exports = {
         "ease-spring": "cubic-bezier(0.34, 1.56, 0.64, 1)",
       },
       keyframes: {
-        "page-in": {
-          from: { opacity: "0", transform: "translateY(5px)" },
-          to: { opacity: "1", transform: "translateY(0)" },
-        },
-        "panel-in": {
-          from: { opacity: "0", transform: "translateX(12px)" },
-          to: { opacity: "1", transform: "translateX(0)" },
-        },
-        "msg-in": {
-          from: { opacity: "0", transform: "translateY(4px)" },
-          to: { opacity: "1", transform: "translateY(0)" },
-        },
-        "check-pop": {
-          "0%": { opacity: "0", transform: "scale(0.65)" },
-          "65%": { opacity: "1", transform: "scale(1.08)" },
-          "100%": { opacity: "1", transform: "scale(1)" },
-        },
         "accordion-down": {
           from: { height: "0" },
           to: { height: "var(--radix-accordion-content-height)" },
@@ -235,21 +218,12 @@ module.exports = {
           from: { height: "var(--radix-collapsible-content-height)" },
           to: { height: "0" },
         },
-        "pulse-paper": {
-          "0%, 100%": { backgroundColor: "var(--paper-2)" },
-          "50%": { backgroundColor: "var(--paper-deep)" },
-        },
       },
       animation: {
-        "page-in": "page-in 190ms cubic-bezier(0.22, 1, 0.36, 1) both",
-        "panel-in": "panel-in 200ms cubic-bezier(0.22, 1, 0.36, 1) both",
-        "msg-in": "msg-in 180ms cubic-bezier(0.22, 1, 0.36, 1) both",
-        "check-pop": "check-pop 280ms cubic-bezier(0.34, 1.56, 0.64, 1) both",
-        "accordion-down": "accordion-down 180ms cubic-bezier(0.22, 1, 0.36, 1)",
-        "accordion-up": "accordion-up 160ms cubic-bezier(0.22, 1, 0.36, 1)",
-        "collapsible-down": "collapsible-down 200ms cubic-bezier(0.22, 1, 0.36, 1)",
-        "collapsible-up": "collapsible-up 170ms cubic-bezier(0.4, 0, 1, 1)",
-        "pulse-paper": "pulse-paper 1.5s ease-in-out infinite",
+        "accordion-down": "accordion-down 180ms cubic-bezier(0.23, 1, 0.32, 1)",
+        "accordion-up": "accordion-up 150ms cubic-bezier(0.23, 1, 0.32, 1)",
+        "collapsible-down": "collapsible-down 200ms cubic-bezier(0.23, 1, 0.32, 1)",
+        "collapsible-up": "collapsible-up 150ms cubic-bezier(0.23, 1, 0.32, 1)",
       },
     },
   },

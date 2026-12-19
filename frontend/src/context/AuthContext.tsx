@@ -20,6 +20,7 @@ import {
   UNAUTHORIZED_EVENT,
 } from "@/lib/api"
 import { invalidateZhixuLoginCache } from "@/hooks/usePageSync"
+import { clearPageCache } from "@/lib/pageCache"
 
 import { planningGeneration, resetPlanningCapability, subscribePlanningGeneration } from "@/lib/planningCapability"
 
@@ -90,7 +91,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const applyStatus = useCallback((status: Awaited<ReturnType<typeof authApi.status>>): AuthPhase => {
     const phase = !status.configured ? "need_setup" : status.authenticated ? "authed" : "need_login"
     const identity = phase === "authed" ? status.username ?? null : null
-    if (previousUsernameRef.current !== identity || phase !== "authed") resetPlanningCapability()
+    if (previousUsernameRef.current !== identity || phase !== "authed") {
+      resetPlanningCapability()
+      clearPageCache()
+    }
     if (previousUsernameRef.current && identity && previousUsernameRef.current !== identity) {
       setStoredNickname("")
       setNicknameState("")
@@ -240,6 +244,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     authCheck.current += 1
     previousUsernameRef.current = null
     resetPlanningCapability()
+    clearPageCache()
     setUsername(null)
     setAuthPhase("need_login")
     try {

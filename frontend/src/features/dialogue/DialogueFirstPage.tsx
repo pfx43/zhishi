@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { ArrowLeft, History, Plus } from "lucide-react"
 import { toast } from "sonner"
@@ -105,7 +105,7 @@ export function DialogueFirstPage() {
     return () => { active = false }
   }, [historyOpen, mobileHistoryOpen, sessionId, busy])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const scroll = scrollRef.current
     if (scroll) scroll.scrollTop = scroll.scrollHeight
   }, [messages])

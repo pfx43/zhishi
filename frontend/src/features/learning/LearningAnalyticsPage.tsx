@@ -20,8 +20,10 @@ import { EmptyState } from "@/components/ui/empty-state"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
+import { Skeleton } from "@/components/ui/skeleton"
 import { ProgressMeter } from "@/components/blocks/ProgressMeter"
 import { analyticsApi, achievementsApi } from "@/lib/api"
+import { getPageCache, setPageCache } from "@/lib/pageCache"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { formatAccuracy, splitTagLabels } from "@/lib/utils"
 import type { Achievement, LearningStats, TagStatsResult } from "@/types"
@@ -46,6 +48,14 @@ function sessionStatusLabel(status: string) {
   return status
 }
 
+type AnalyticsCache = {
+  stats: LearningStats | null
+  tagStats: TagStatsResult | null
+  achievements: Achievement[]
+}
+
+const ANALYTICS_CACHE_KEY = "analytics:hub"
+
 export function LearningAnalyticsPage() {
   const navigate = useNavigate()
   const d = useCognitiveDiagnosis()
@@ -64,11 +74,12 @@ export function LearningAnalyticsPage() {
     generate: generateReport,
   } = useLearningReport({ syncTick })
 
-  const [loading, setLoading] = useState(true)
+  const cached = getPageCache<AnalyticsCache>(ANALYTICS_CACHE_KEY)
+  const [loading, setLoading] = useState(!cached?.stats)
   const [error, setError] = useState<string | null>(null)
-  const [stats, setStats] = useState<LearningStats | null>(null)
-  const [tagStats, setTagStats] = useState<TagStatsResult | null>(null)
-  const [achievements, setAchievements] = useState<Achievement[]>([])
+  const [stats, setStats] = useState<LearningStats | null>(cached?.stats ?? null)
+  const [tagStats, setTagStats] = useState<TagStatsResult | null>(cached?.tagStats ?? null)
+  const [achievements, setAchievements] = useState<Achievement[]>(cached?.achievements ?? [])
 
   useEffect(() => {
     let ignore = false
@@ -77,9 +88,17 @@ export function LearningAnalyticsPage() {
         if (ignore) return
         setStats(s)
         setTagStats(tags)
+        const prev = getPageCache<AnalyticsCache>(ANALYTICS_CACHE_KEY)
+        setPageCache<AnalyticsCache>(ANALYTICS_CACHE_KEY, {
+          stats: s,
+          tagStats: tags,
+          achievements: prev?.achievements ?? [],
+        })
       })
       .catch((err: unknown) => {
-        if (!ignore) setError(err instanceof Error ? err.message : "加载失败")
+        if (!ignore && !getPageCache<AnalyticsCache>(ANALYTICS_CACHE_KEY)?.stats) {
+          setError(err instanceof Error ? err.message : "加载失败")
+        }
       })
       .finally(() => {
         if (!ignore) setLoading(false)
@@ -88,11 +107,14 @@ export function LearningAnalyticsPage() {
       .list()
       .then((res) => {
         if (!ignore) {
-          setAchievements(Array.isArray(res?.achievements) ? res.achievements : [])
+          const list = Array.isArray(res?.achievements) ? res.achievements : []
+          setAchievements(list)
+          const prev = getPageCache<AnalyticsCache>(ANALYTICS_CACHE_KEY)
+          if (prev) setPageCache<AnalyticsCache>(ANALYTICS_CACHE_KEY, { ...prev, achievements: list })
         }
       })
       .catch(() => {
-        if (!ignore) setAchievements([])
+        if (!ignore && !getPageCache<AnalyticsCache>(ANALYTICS_CACHE_KEY)) setAchievements([])
       })
     return () => {
       ignore = true
@@ -126,7 +148,7 @@ export function LearningAnalyticsPage() {
   if (map) {
     return (
       <AppShell noPadding maxWidth={null} mobileSurface="paper">
-        <div className="flex h-full flex-col max-md:pb-24 motion-safe:animate-in motion-safe:fade-in motion-safe:duration-[90ms]">
+        <div className="flex h-full flex-col max-md:pb-24 animate-content-reveal">
           <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-line-light px-4 max-md:gap-x-1 max-md:px-2">
             <h1 className="text-[20px] font-semibold max-md:sr-only">学情</h1>
             {controls}
@@ -147,10 +169,18 @@ export function LearningAnalyticsPage() {
             加载中
           </Badge>
         </PageHeader>
-        <div className="flex items-center justify-center border-t border-line-light py-16">
-          <div className="flex items-center gap-2 text-ink-soft">
-            <div className="h-4 w-4 animate-spin rounded-full border-2 border-sea/30 border-t-sea" />
-            <span className="text-[13.5px]">正在读取学情数据…</span>
+        <div className="space-y-6 border-t border-line-light py-6" aria-busy="true" aria-label="正在读取学情数据">
+          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+            <Skeleton className="h-[72px] w-full rounded-xl" />
+            <Skeleton className="h-[72px] w-full rounded-xl" />
+            <Skeleton className="h-[72px] w-full rounded-xl" />
+            <Skeleton className="h-[72px] w-full rounded-xl" />
+          </div>
+          <Skeleton className="h-[116px] w-full rounded-xl" />
+          <div className="space-y-3">
+            <Skeleton className="h-10 w-full rounded-lg" />
+            <Skeleton className="h-10 w-full rounded-lg" />
+            <Skeleton className="h-10 w-full rounded-lg" />
           </div>
         </div>
       </AppShell>
@@ -187,7 +217,7 @@ export function LearningAnalyticsPage() {
 
       {controls}
       <DiagnosisNotice d={d} hasPractice={hasPractice} />
-      <div className="divide-y divide-line-light motion-safe:animate-in motion-safe:fade-in motion-safe:duration-[90ms]">
+      <div className="divide-y divide-line-light animate-content-reveal">
         {d.diagnosed && (
           <CognitiveOverviewSection d={d} tags={byTag} mobile={mobile} documents={documentProgress} />
         )}

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react"
 import { tasksApi } from "@/lib/api"
+import { getPageCache, setPageCache } from "@/lib/pageCache"
 import { PlanningError, type PlanningApi, type PlanningTask, type StudySchedule } from "@/lib/planningApi"
 import { studyDayClock } from "@/lib/studyDayClock"
 import { isTodayTasksSnapshot, noticeTodayTasks, TASKS_EVENT } from "@/lib/taskNotify"
@@ -23,9 +24,14 @@ export function useSchedule(api: PlanningApi | null, from: string, to: string) {
   const reload = useCallback(() => setRevision((value) => value + 1), [])
   const [clock, setClock] = useState(() => studyDayClock())
   const [serverClock, setServerClock] = useState<{ api: PlanningApi; clock: ReturnType<typeof studyDayClock> }>()
+  const scheduleCacheKey = api ? `schedule:${api.generation}:${from}:${to}` : null
   const [result, setResult] = useState<{
     api: PlanningApi; from: string; to: string; revision: number; plan?: StudySchedule; error?: unknown;
-  }>()
+  } | undefined>(() => {
+    if (!api || !scheduleCacheKey) return undefined
+    const cached = getPageCache<StudySchedule>(scheduleCacheKey)
+    return cached ? { api, from, to, revision: -1, plan: cached } : undefined
+  })
   const sameRange = result?.api === api && result.from === from && result.to === to ? result : undefined
   const current = sameRange?.revision === revision ? sameRange : undefined
   const unavailable = result?.api === api && result.error instanceof PlanningError && result.error.kind === "unavailable"
@@ -65,6 +71,7 @@ export function useSchedule(api: PlanningApi | null, from: string, to: string) {
     void api.getPlan(from, to, { signal: controller.signal }).then(
       (plan) => {
         if (controller.signal.aborted || !api.isCurrent()) return
+        if (scheduleCacheKey) setPageCache(scheduleCacheKey, plan)
         setServerClock({ api, clock: studyDayClock(plan) })
         setResult({ ...key, plan })
       },
@@ -80,8 +87,13 @@ export function useSchedule(api: PlanningApi | null, from: string, to: string) {
   function applyLock(task: PlanningTask, locked: boolean, version?: number) {
     setResult((previous) => {
       if (!previous?.plan || previous.api !== api) return previous
-      return { ...previous, plan: { ...previous.plan, version: version ?? previous.plan.version,
-        days: previous.plan.days.map((day) => ({ ...day, tasks: day.tasks.map((item) => item.id === task.id ? { ...item, locked } : item) })) } }
+      const nextPlan = {
+        ...previous.plan,
+        version: version ?? previous.plan.version,
+        days: previous.plan.days.map((day) => ({ ...day, tasks: day.tasks.map((item) => item.id === task.id ? { ...item, locked } : item) })),
+      }
+      if (scheduleCacheKey) setPageCache(scheduleCacheKey, nextPlan)
+      return { ...previous, plan: nextPlan }
     })
   }
 

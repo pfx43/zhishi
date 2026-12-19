@@ -1485,7 +1485,7 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
 
             {!props.onAskAboutNode && selectedNode && panelOpen && panelLayout && (
               <div
-                className="absolute z-20 flex animate-page-in flex-col overflow-hidden rounded-xl bg-surface-elevated shadow-float"
+                className="absolute z-20 flex animate-content-reveal flex-col overflow-hidden rounded-xl bg-surface-elevated shadow-float"
                 style={{
                   left: panelLayout.left,
                   top: panelLayout.top,

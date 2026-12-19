@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react"
 import { kbApi } from "@/lib/api"
 import { mapKbDocument } from "@/lib/mapKbDocument"
+import { getPageCache, setPageCache } from "@/lib/pageCache"
 import type { KbCollection, KnowledgeDoc } from "@/types"
 
 interface UseKbDocumentsOptions {
@@ -14,20 +15,45 @@ interface UseKbDocumentsOptions {
   ungroupedOnly?: boolean
 }
 
+function pickDefaultCollectionId(
+  cols: KbCollection[],
+  preferZone?: "study" | "life",
+  preferDefault = true,
+): string {
+  const defaultCol =
+    (preferZone
+      ? cols.find((c) => c.is_default && c.zone === preferZone) ||
+        cols.find((c) => c.zone === preferZone)
+      : undefined) ||
+    (preferDefault ? cols.find((c) => c.is_default) : undefined) ||
+    cols[0]
+  return defaultCol?.id ?? ""
+}
+
 export function useKbDocuments(options: UseKbDocumentsOptions = {}) {
   const { zoneFilter, preferDefault = true, preferZone, ungroupedOnly = false } = options
+  const collectionsCacheKey = `kb:collections:${zoneFilter ?? "all"}`
+  const cachedCols = getPageCache<KbCollection[]>(collectionsCacheKey)
+  const initialCollectionId = cachedCols ? pickDefaultCollectionId(cachedCols, preferZone, preferDefault) : ""
+  const initialDocsKey = `kb:docs:${initialCollectionId || "none"}:${zoneFilter ?? preferZone ?? "all"}:${ungroupedOnly ? "u" : "a"}`
+  const cachedInitialDocs = getPageCache<KnowledgeDoc[]>(initialDocsKey)
 
-  const [collections, setCollections] = useState<KbCollection[]>([])
-  const [selectedCollectionId, setSelectedCollectionId] = useState("")
-  const [documents, setDocuments] = useState<KnowledgeDoc[]>([])
-  const [loadingCollections, setLoadingCollections] = useState(true)
+  const [collections, setCollections] = useState<KbCollection[]>(cachedCols ?? [])
+  const [selectedCollectionId, setSelectedCollectionId] = useState(initialCollectionId)
+  const [documents, setDocuments] = useState<KnowledgeDoc[]>(cachedInitialDocs ?? [])
+  const [loadingCollections, setLoadingCollections] = useState(!cachedCols)
   const [loadingDocuments, setLoadingDocuments] = useState(false)
 
   const selectedCollection = collections.find((c) => c.id === selectedCollectionId)
 
   const loadDocuments = useCallback(
     async (collectionId: string, zone?: string, silent = false) => {
-      if (!silent) setLoadingDocuments(true)
+      const docsCacheKey = `kb:docs:${collectionId || "none"}:${zone ?? "all"}:${ungroupedOnly ? "u" : "a"}`
+      const cachedDocs = getPageCache<KnowledgeDoc[]>(docsCacheKey)
+      if (cachedDocs && !silent) {
+        setDocuments(cachedDocs)
+      }
+      if (!silent && !cachedDocs) setLoadingDocuments(true)
       try {
         // 没选具体分区时按「区」查：多端同步后可能同时存在多个同名分区
         //（历史遗留的随机 UUID），按 collection_id 过滤会漏掉别的设备传的资料。
@@ -38,9 +64,10 @@ export function useKbDocuments(options: UseKbDocumentsOptions = {}) {
         const items = (res.documents || []) as Record<string, unknown>[]
         const docs = items.map((d) => mapKbDocument(d, zone))
         setDocuments(docs)
+        setPageCache(docsCacheKey, docs)
         return docs
       } catch {
-        if (!silent) setDocuments([])
+        if (!silent && !cachedDocs) setDocuments([])
         return []
       } finally {
         if (!silent) setLoadingDocuments(false)
@@ -62,26 +89,23 @@ export function useKbDocuments(options: UseKbDocumentsOptions = {}) {
   }, [])
 
   useEffect(() => {
-    setLoadingCollections(true)
+    if (!getPageCache<KbCollection[]>(collectionsCacheKey)) setLoadingCollections(true)
     kbApi
       .listCollections()
       .then((res) => {
         let cols = (res.collections || []) as KbCollection[]
         if (zoneFilter) cols = cols.filter((c) => c.zone === zoneFilter)
         setCollections(cols)
+        setPageCache(collectionsCacheKey, cols)
         if (cols.length === 0) return
-        const defaultCol =
-          (preferZone
-            ? cols.find((c) => c.is_default && c.zone === preferZone) ||
-              cols.find((c) => c.zone === preferZone)
-            : undefined) ||
-          (preferDefault ? cols.find((c) => c.is_default) : undefined) ||
-          cols[0]
-        if (defaultCol) setSelectedCollectionId(defaultCol.id)
+        const nextId = pickDefaultCollectionId(cols, preferZone, preferDefault)
+        if (nextId) setSelectedCollectionId((prev) => (cols.some((c) => c.id === prev) ? prev : nextId))
       })
-      .catch(() => setCollections([]))
+      .catch(() => {
+        if (!getPageCache<KbCollection[]>(collectionsCacheKey)) setCollections([])
+      })
       .finally(() => setLoadingCollections(false))
-  }, [zoneFilter, preferDefault, preferZone])
+  }, [collectionsCacheKey, zoneFilter, preferDefault, preferZone])
 
   useEffect(() => {
     const zone = selectedCollection?.zone || zoneFilter || preferZone

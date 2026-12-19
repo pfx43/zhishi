@@ -196,7 +196,7 @@ export function ReaderPane({
   const goNext = () => onIndexChange(Math.min(total - 1, Math.min(index, total - 1) + 1))
 
   return (
-    <div className="animate-page-in">
+    <div className="animate-content-reveal">
       <div className="mb-2 flex items-center gap-1.5">
         <Button type="button" variant="ghost" size="sm" onClick={onBack}>
           <ArrowLeft className="h-4 w-4" />

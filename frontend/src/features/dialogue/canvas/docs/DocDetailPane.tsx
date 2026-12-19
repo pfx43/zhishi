@@ -106,7 +106,7 @@ export function DocDetailPane({
   const quiz = data?.quiz
 
   return (
-    <div className="animate-page-in">
+    <div className="animate-content-reveal">
       <div className="mb-3 flex items-center gap-1.5">
         <Button type="button" variant="ghost" size="sm" onClick={onBack}>
           <ArrowLeft className="h-4 w-4" />

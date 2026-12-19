@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/blocks/PageHeader"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Skeleton } from "@/components/ui/skeleton"
 import { Switch } from "@/components/ui/switch"
 import { useAuth } from "@/context/AuthContext"
 import { useSyncStatus } from "@/context/SyncStatusContext"
@@ -429,7 +430,16 @@ export function SettingsPage() {
           <div className="divide-y divide-line-light">
             <SettingsGroup title="个人信息" description="Tina 会参考你的称呼、身份与目标安排每日学习节奏">
               {loading ? (
-                <p className="text-body text-ink-soft">加载中…</p>
+                <div className="space-y-4" aria-busy="true" aria-label="加载个人信息">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <Skeleton className="h-[62px] w-full rounded-[10px]" />
+                    <Skeleton className="h-[62px] w-full rounded-[10px]" />
+                  </div>
+                  <Skeleton className="h-[104px] w-full rounded-[10px]" />
+                  <div className="flex justify-end">
+                    <Skeleton className="h-9 w-24 rounded-full" />
+                  </div>
+                </div>
               ) : (
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -550,7 +560,12 @@ export function SettingsPage() {
               description="设定每天想学多少。留空时，Tina 会根据你的目标和进度安排。"
             >
               {loading ? (
-                <p className="text-body text-ink-soft">加载中…</p>
+                <div className="space-y-4" aria-busy="true" aria-label="加载任务偏好">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <Skeleton className="h-[62px] w-full rounded-[10px]" />
+                    <Skeleton className="h-[62px] w-full rounded-[10px]" />
+                  </div>
+                </div>
               ) : (
                 <div className="space-y-4">
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
