@@ -16,7 +16,7 @@ android {
         minSdk 24
         targetSdk 35
         versionCode 1
-        versionName "0.1"
+        versionName "0.4.1"
 
         ndk {
             // 只出 arm64：平板基本都是 arm64，构建也快

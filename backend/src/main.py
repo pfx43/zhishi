@@ -52,6 +52,7 @@ from .core.config import config
 from .core.database import SessionLocal, init_db, migrate_legacy_data, restore_active_user
 from .core.errors import AppError
 from .core.paths import frontend_dist_dir, is_frozen, runtime_dir
+from .core.version import APP_VERSION, GIT_SHA
 from .services import auth as auth_service
 from .services.kb import ensure_default_collections, resume_interrupted_parses
 
@@ -76,7 +77,7 @@ async def _lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="知拾", version="0.1.0", lifespan=_lifespan)
+app = FastAPI(title="知拾", version=APP_VERSION, lifespan=_lifespan)
 
 # 插件接口必须在开始服务前挂上（内置插件是纯 Python 注册，毫秒级；
 # MCP 走 warmup_async 在后台连，不拖慢启动）
@@ -419,6 +420,8 @@ _START_TIME = time.time()
 def health() -> dict:
     return {
         "status": "ok",
+        "version": APP_VERSION,
+        "git_sha": GIT_SHA or None,
         "uptime_seconds": int(time.time() - _START_TIME),
         "max_concurrency": config.max_concurrency,
     }
