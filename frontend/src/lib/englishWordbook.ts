@@ -1,4 +1,114 @@
-import { getApiBase } from "@/lib/api"
+import { getApiBase, request } from "@/lib/api"
+import type { PluginChatContext } from "@/lib/api"
+
+export const WORD_BOOK_MUTATED_EVENT = "zhishi:wordbook-mutated"
+
+export type WordbookStatus = "new" | "due" | "scheduled" | "mastered"
+export type WordbookSort = "due" | "recent" | "alpha"
+
+export type WordbookCard = {
+  word: string
+  meaning: string
+  phonetic?: string
+  example?: string
+  added_at?: string
+  due_at?: string
+  reviews?: number
+  last_review_at?: string
+  last_result?: string
+  status: WordbookStatus
+}
+
+export type WordbookStats = {
+  total: number
+  due_today: number
+  new_pending: number
+  mastered_today: number
+  reviewed_today: number
+  goal: number
+  new_limit: number
+  new_remaining: number
+}
+
+export type WordbookSettings = { goal: number; new_limit: number }
+
+function notifyWordbookChanged(): void {
+  window.dispatchEvent(new Event(WORD_BOOK_MUTATED_EVENT))
+}
+
+export async function listWordbookWords(options: {
+  status: string
+  query: string
+  sort: WordbookSort
+}): Promise<WordbookCard[]> {
+  const words: WordbookCard[] = []
+  let cursor = ""
+  let hasMore = true
+  while (hasMore) {
+    const params = new URLSearchParams({
+      limit: "200",
+      cursor,
+      status: options.status,
+      q: options.query,
+      sort: options.sort,
+    })
+    const result = await request<{ words: WordbookCard[]; next_cursor?: string | null }>(
+      "GET",
+      `/api/v1/plugins/english/words?${params.toString()}`,
+    )
+    words.push(...(Array.isArray(result.words) ? result.words : []))
+    const nextCursor = result.next_cursor || ""
+    if (!nextCursor || nextCursor === cursor) {
+      hasMore = false
+    } else {
+      cursor = nextCursor
+    }
+  }
+  return words
+}
+
+export async function getWordbookStats(): Promise<WordbookStats> {
+  return request("GET", "/api/v1/plugins/english/stats")
+}
+
+export async function getWordbookSettings(): Promise<WordbookSettings> {
+  return request("GET", "/api/v1/plugins/english/settings")
+}
+
+export async function saveWordbookWord(entry: {
+  word: string
+  meaning: string
+  phonetic: string
+  example: string
+}, editing = false): Promise<void> {
+  await request("POST", `/api/v1/plugins/english/words/${editing ? "update" : "add"}`, entry)
+  notifyWordbookChanged()
+}
+
+export async function removeWordbookWord(word: string): Promise<void> {
+  await request("POST", "/api/v1/plugins/english/words/remove", { word })
+  notifyWordbookChanged()
+}
+
+export async function reopenWordbookWord(word: string): Promise<void> {
+  await request("POST", "/api/v1/plugins/english/words/reopen", { word })
+  notifyWordbookChanged()
+}
+
+export async function saveWordbookSettings(settings: WordbookSettings): Promise<void> {
+  await request("POST", "/api/v1/plugins/english/settings", settings)
+  notifyWordbookChanged()
+}
+
+export function wordbookTinaOptions(): {
+  pluginContext: PluginChatContext
+  skill: { plugin_id: string; name: string }
+} {
+  return {
+    pluginContext: { plugin_id: "english", page: "wordbook", context: { from: "wordbook" } },
+    skill: { plugin_id: "english", name: "背单词" },
+  }
+}
 
 export type AddWordResult = {
   ok: boolean
@@ -34,6 +144,7 @@ export async function addWordToWordbook(entry: {
     if (!res.ok || !data?.ok) {
       return { ok: false, error: data?.error || `保存失败（HTTP ${res.status}）` }
     }
+    notifyWordbookChanged()
     return { ok: true, existed: Boolean(data.existed) }
   } catch {
     return { ok: false, error: "保存失败，请稍后再试" }

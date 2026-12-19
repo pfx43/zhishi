@@ -837,15 +837,20 @@ function renderNode(value: unknown, depth: number, ctx: RenderCtx): ReactNode {
       if (!isRecord(right) && !Array.isArray(right)) return null
       const rawRatio = typeof node.ratio === "number" ? node.ratio : 0.5
       const ratio = Math.min(0.8, Math.max(0.2, rawRatio))
+      const leftContent = renderNode(left, depth + 1, ctx)
+      const rightContent = renderNode(right, depth + 1, ctx)
+      if (!leftContent && !rightContent) return null
+      if (!leftContent) return rightContent
+      if (!rightContent) return leftContent
       return (
         <div className="flex flex-col gap-4 lg:flex-row lg:items-stretch">
           <div
             className="min-w-0 lg:shrink-0"
             style={{ flexBasis: `${Math.round(ratio * 100)}%` }}
           >
-            {renderNode(left, depth + 1, ctx)}
+            {leftContent}
           </div>
-          <div className="min-w-0 flex-1">{renderNode(right, depth + 1, ctx)}</div>
+          <div className="min-w-0 flex-1">{rightContent}</div>
         </div>
       )
     }

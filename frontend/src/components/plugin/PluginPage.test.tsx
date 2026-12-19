@@ -9,12 +9,14 @@ import userEvent from "@testing-library/user-event"
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom"
 import { afterEach, describe, expect, it, vi } from "vitest"
 
-vi.mock("@/components/layout/AppShell", () => ({
-  AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
+const { openTinaWithPrompt } = vi.hoisted(() => ({ openTinaWithPrompt: vi.fn() }))
+
+vi.mock("@/context/UIContext", () => ({
+  useUI: () => ({ openTinaWithPrompt }),
 }))
 
-vi.mock("@/features/chat/TinaChatPanel", () => ({
-  TinaChatPanel: () => null,
+vi.mock("@/components/layout/AppShell", () => ({
+  AppShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }))
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -92,6 +94,53 @@ function renderPage() {
 
 afterEach(() => {
   vi.clearAllMocks()
+})
+
+it("把声明式插件的 Tina 动作转发给全局右侧对话并携带页面上下文", async () => {
+  mockPage()
+  vi.mocked(pluginUiApi.getPage).mockResolvedValue({
+    plugin_id: "demo",
+    plugin_name: "演示插件",
+    name: "dyn",
+    title: "动态",
+    layout: {
+      type: "button",
+      label: "让 Tina 讲解",
+      action: {
+        type: "host",
+        component: "tina.chat",
+        method: "send",
+        args: { text: "讲讲 apple", context: { word: "apple" } },
+      },
+    },
+  } as never)
+
+  renderPage()
+  await userEvent.click(await screen.findByRole("button", { name: "让 Tina 讲解" }))
+
+  expect(openTinaWithPrompt).toHaveBeenCalledWith("讲讲 apple", {
+    pluginContext: { plugin_id: "demo", page: "dyn", context: { word: "apple" } },
+  })
+})
+
+it("声明式 split 左侧为已收敛的 tina.chat 时只渲染右侧内容且不留空列", async () => {
+  mockPage()
+  vi.mocked(pluginUiApi.getPage).mockResolvedValue({
+    plugin_id: "demo",
+    plugin_name: "演示插件",
+    name: "dyn",
+    title: "动态",
+    layout: {
+      type: "split",
+      ratio: 0.5,
+      left: { type: "host", component: "tina.chat" },
+      right: { type: "heading", text: "插件内容", level: 2 },
+    },
+  } as never)
+
+  renderPage()
+  const heading = await screen.findByRole("heading", { name: "插件内容" })
+  expect(heading.closest("[style*='flex-basis']")).toBeNull()
 })
 
 it.each([

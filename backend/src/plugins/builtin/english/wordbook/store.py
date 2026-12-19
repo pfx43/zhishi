@@ -563,6 +563,38 @@ def add_word(
     return card, existed
 
 
+def update_word(
+    api, word: Any, meaning: Any, *, phonetic: Any = "", example: Any = ""
+) -> dict:
+    """编辑词条信息并保留既有复习进度。"""
+    display, key = normalize_word(word)
+    payload, legacy_key = _load_for_mutation(api, display, key)
+    if not isinstance(payload, dict):
+        raise AppError(
+            f"生词本里没有「{display}」，无法编辑。",
+            code="WORDBOOK_WORD_MISSING",
+        )
+
+    card = _hydrate(payload, display)
+    card["meaning"] = _clean_meaning(meaning)
+    phonetic_text = str(phonetic or "").strip()[:200]
+    example_text = str(example or "").strip()[:1000]
+    if phonetic_text:
+        card["phonetic"] = phonetic_text
+    else:
+        card.pop("phonetic", None)
+    if example_text:
+        card["example"] = example_text
+    else:
+        card.pop("example", None)
+
+    if legacy_key:
+        _migrate_legacy_record(api, display, key, legacy_key, card)
+    else:
+        api.data.set(NAMESPACE, key, card)
+    return card
+
+
 def _dedupe_rows(rows: list[dict]) -> list[dict]:
     """同词多条记录（hash + 旧 key）去重：优先保留 hash 记录。
 
@@ -631,38 +663,102 @@ def all_words(api) -> list[dict]:
 
 
 def page_words(
-    api, *, limit: Any = 20, cursor: Any = None, status: Any = "all"
+    api,
+    *,
+    limit: Any = 20,
+    cursor: Any = None,
+    status: Any = "all",
+    query: Any = "",
+    sort: Any = "id",
 ) -> tuple[list[dict], Optional[str]]:
     """``GET /words`` 的分页实现：返回 ``(词卡列表, 下一页游标)``。
 
-    - ``status`` 见 :func:`normalize_status`；过滤后仍按 ``record_id`` 升序，
-      游标就是上一页最后一条的 ``record_id``，翻页不重复不遗漏；
+    - ``status`` 见 :func:`normalize_status`；默认按 ``record_id`` 升序保持旧契约；
+      可按到期优先、最近添加或字母序排序；
     - 多取一条判断「还有没有下一页」，不额外 count（data 层没有 count 接口）；
     - ``record_id`` 现在是 hash，所以列表按 hash 升序，**不是字母序**（需要字典序
       用 ``list_words`` 工具，它会按单词排序）。
     """
     safe_limit = _positive_limit(limit, default=20, maximum=MAX_PAGE_LIMIT)
     clean_status = normalize_status(status)
+    clean_sort = str(sort or "id").strip().lower()
+    if clean_sort not in {"id", "due", "recent", "alpha"}:
+        raise AppError(
+            "sort 只能是 id / due / recent / alpha 之一。",
+            code="WORDBOOK_SORT_INVALID",
+        )
+    search_text = str(query or "").strip().casefold()
     cursor_text = str(cursor or "").strip()
     matched: list[dict] = []
     for row in all_rows(api):
-        record_id = row["record_id"]
-        if cursor_text and record_id <= cursor_text:
+        card = row["card"]
+        if clean_status != "all" and card_status(card) != clean_status:
             continue
-        if clean_status == "all" or card_status(row["card"]) == clean_status:
-            matched.append(row)
+        if search_text and search_text not in (
+            str(card.get("word") or "").casefold()
+            + "\n"
+            + str(card.get("meaning") or "").casefold()
+        ):
+            continue
+        matched.append(row)
+
+    if clean_sort == "due":
+        status_order = {STATUS_DUE: 0, STATUS_NEW: 1, STATUS_SCHEDULED: 2, STATUS_MASTERED: 3}
+        matched.sort(
+            key=lambda row: (
+                status_order[card_status(row["card"])],
+                parse_iso(row["card"].get("due_at")) or datetime.min.replace(tzinfo=timezone.utc),
+                row["record_id"],
+            )
+        )
+    elif clean_sort == "recent":
+        matched.sort(
+            key=lambda row: (
+                parse_iso(row["card"].get("added_at")) or datetime.min.replace(tzinfo=timezone.utc),
+                row["record_id"],
+            ),
+            reverse=True,
+        )
+    elif clean_sort == "alpha":
+        matched.sort(
+            key=lambda row: (
+                str(row["card"].get("word") or "").casefold(),
+                row["record_id"],
+            )
+        )
+    elif cursor_text:
+        matched = [row for row in matched if row["record_id"] > cursor_text]
+
+    if clean_sort != "id" and cursor_text:
+        cursor_index = next(
+            (index for index, row in enumerate(matched) if row["record_id"] == cursor_text),
+            None,
+        )
+        if cursor_index is None:
+            return [], None
+        matched = matched[cursor_index + 1 :]
     has_more = len(matched) > safe_limit
     page = matched[:safe_limit]
     next_cursor = page[-1]["record_id"] if has_more and page else None
     return [row["card"] for row in page], next_cursor
 
 
-def count_words(api, *, status: Any = "all") -> int:
-    """按状态统计词数（与 :func:`page_words` 同一套过滤口径，已去重）。"""
+def count_words(api, *, status: Any = "all", query: Any = "") -> int:
+    """按状态与中英文查询统计词数（与 :func:`page_words` 同一口径）。"""
     clean_status = normalize_status(status)
-    if clean_status == "all":
-        return len(all_words(api))
-    return sum(1 for card in all_words(api) if card_status(card) == clean_status)
+    search_text = str(query or "").strip().casefold()
+    count = 0
+    for card in all_words(api):
+        if clean_status != "all" and card_status(card) != clean_status:
+            continue
+        if search_text and search_text not in (
+            str(card.get("word") or "").casefold()
+            + "\n"
+            + str(card.get("meaning") or "").casefold()
+        ):
+            continue
+        count += 1
+    return count
 
 
 def get_word(api, word: Any) -> Optional[dict]:

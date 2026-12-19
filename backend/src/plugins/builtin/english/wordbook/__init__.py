@@ -97,109 +97,13 @@ def register(api) -> None:
         api.tool(tool_fn)
 
     # ---- 3. 声明式页面 ----
-    # 右栏的 stat / list 是 **C2 动态数据组件**：声明 source 指向本插件自己的
-    # GET /stats、GET /words，由前端同源拉取后渲染（插件不写任何前端代码）。
-    # 未登录时接口 401 → 前端显示错误态/重试；页面声明本身不依赖登录态。
-    # **框架硬上限：每页最多 3 个动态组件、1 个 host 节点**，所以 wordbook 页放
-    # 「总词数 + 待复习」两个 stat 和一个全量词表，今日新学/已掌握与「待复习词表」
-    # 放在 review 页（3 个动态组件）。
+    # wordbook 页面主体由客户端原生 React 渲染。不可见的 host 锚点只供后端校验
+    # 该页面能否向全局 Tina 注入插件上下文，宿主不会在画布内创建聊天面板。
     api.page(
         "wordbook",
         {
-            "type": "split",
-            "ratio": 0.5,
-            "left": {
-                "type": "host",
-                "component": "tina.chat",
-                "props": {
-                    "compact": True,
-                    "title": "Tina · 生词本",
-                    "placeholder": "让我考考你，或者帮你记一个新词…",
-                    "context": {"from": "wordbook"},
-                },
-            },
-            "right": {
-                "type": "grid",
-                "columns": 1,
-                "children": [
-                    {"type": "heading", "text": "生词本", "level": 2},
-                    {
-                        "type": "text",
-                        "text": (
-                            "左边是 Tina。点下面的按钮，她会用复习会话挑一个词考你，"
-                            "并按你的回答更新下次复习时间；同一轮考过的词不会重复出现。\n"
-                            "生词保存需要登录：登录后写入插件数据并跨端同步；"
-                            "未登录时 Tina 会先提示你登录。\n"
-                            "已掌握的词默认毕业、不再自动出现；想重学让 Tina 用 "
-                            "english_reopen。\n"
-                            "想看「今日新学 / 已掌握 / 待复习词表」，去下面的「背单词」页。"
-                            "统计与每日额度按 UTC 日界（北京时间早上 8 点换日）。"
-                        ),
-                    },
-                    {
-                        "type": "stat",
-                        "source": {"route": "/stats", "method": "GET"},
-                        "value_path": "total",
-                        "label": "总词数",
-                    },
-                    {
-                        "type": "stat",
-                        "source": {"route": "/stats", "method": "GET"},
-                        "value_path": "due_today",
-                        "label": "待复习",
-                    },
-                    {
-                        "type": "list",
-                        "source": {
-                            "route": "/words",
-                            "method": "GET",
-                            # 一次取 100 条（后端 MAX_PAGE_LIMIT=200）；渲染器最多显示
-                            # 100 条，并用 total_path 如实提示「共 N 条，已显示前 M 条」。
-                            "params": {"limit": "100"},
-                            "items_path": "words",
-                            "total_path": "total",
-                        },
-                        "empty": "还没有词，让 Tina 帮你加一个吧",
-                        "item": {
-                            "title": "word",
-                            "subtitle": "meaning",
-                            "badge": "phonetic",
-                            "dict": True,
-                        },
-                    },
-                    {
-                        "type": "button",
-                        "label": "考考我今天该复习的单词",
-                        "action": {
-                            "type": "host",
-                            "component": "tina.chat",
-                            "method": "send",
-                            "args": {
-                                "text": "考考我今天该复习的单词",
-                                "context": {"from": "wordbook"},
-                            },
-                        },
-                    },
-                    {
-                        "type": "button",
-                        "label": "帮我添加一个单词",
-                        "action": {
-                            "type": "host",
-                            "component": "tina.chat",
-                            "method": "send",
-                            "args": {
-                                "text": "帮我添加一个单词",
-                                "context": {"from": "wordbook"},
-                            },
-                        },
-                    },
-                    {
-                        "type": "link",
-                        "label": "去「背单词」页（今日新学 / 已掌握）",
-                        "href": "/plugins/english/page/review",
-                    },
-                ],
-            },
+            "type": "host",
+            "component": "tina.chat",
         },
         title="生词本",
         icon="book",

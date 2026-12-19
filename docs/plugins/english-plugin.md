@@ -31,6 +31,14 @@
   `english_session`、`english_remove`、`english_list`、`english_goal`；
 - `english_lookup_word`、`english_list_english_papers`（来自 `english/tools.py`）。
 
+## 生词本页面
+
+- `/plugins/english/page/wordbook` 使用原生 React 生词本页面，提供中英文搜索、状态筛选、排序、发音、添加/编辑/删除和重学。
+- 手动添加时复用英语词典补齐音标与释义，用户可编辑后写入与 Tina 工具共享的插件数据。
+- 复习抽考、单词讲解和语境练习通过全局右侧 Tina 发起，沿用当前会话并传入 `english/wordbook` 页面上下文。Tina 回复完成后页面刷新列表与统计。
+- `tina.chat` 声明作为受信上下文锚点，不在插件画布中渲染第二个对话框。声明式插件的 `tina.chat/send` 动作统一转发到全局 Tina。
+- `/api/v1/plugins/english/words` 支持 `q` 中英文搜索、`sort` 排序、`status` 过滤和游标分页；`/words/add`、`/words/update`、`/words/remove`、`/words/reopen` 管理词条；`/settings` 读写每日目标和新词上限。
+
 > 旧文档里的 `english_wordbook_*` 工具名和 `/api/v1/plugins/english_wordbook/...` 前缀已不存在。
 
 ## 测试与参考

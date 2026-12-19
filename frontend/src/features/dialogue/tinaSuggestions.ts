@@ -1,4 +1,5 @@
 import type { TinaContextKind } from "@/context/UIContext"
+import type { ChatSkillSelection } from "@/lib/api"
 
 type SuggestionIcon = "compass" | "book" | "sparkles" | "branch" | "redo" | "note" | "chart" | "calendar" | "sliders"
 
@@ -8,6 +9,7 @@ type Suggestion = {
   detail: string
   prompt: string
   icon: SuggestionIcon
+  skill?: ChatSkillSelection
 }
 
 type Scene = {
@@ -122,6 +124,20 @@ const scenes = {
         prompt: "我有个学习卡点想聊聊。请先问我卡在哪里，再帮我理出一个可以马上尝试的动作。" },
     ],
   },
+  wordbook: {
+    badge: "生词本 · 伴学",
+    headline: "今天想怎么练这批生词？",
+    subtitle: "抽考、精讲或放进语境里记，进度会同步到词表。",
+    items: [
+      { id: "wordbook-quiz", title: "抽考今天待复习的词", detail: "一次练一个，按回答推进复习", icon: "redo",
+        prompt: "开始抽考我的生词本，先考待复习的词，一次问一个。等我回答后再评价并记录复习结果。",
+        skill: { plugin_id: "english", name: "背单词" } },
+      { id: "wordbook-story", title: "用待复习词写一段短文", detail: "把单词放进自然的英文语境", icon: "book",
+        prompt: "从我的生词本中选 5 个待复习词，写一段自然的英文短文，标出这些词并附上中文对照。" },
+      { id: "wordbook-add", title: "帮我从句子里挑出生词", detail: "贴一段英文，让 Tina 帮你整理", icon: "sparkles",
+        prompt: "我会贴一段英文。请帮我找出其中值得记的词，说明简短释义，并逐个询问我是否加入生词本。" },
+    ],
+  },
 } satisfies Record<string, Scene>
 
 type SceneKey = keyof typeof scenes
@@ -139,7 +155,10 @@ export function getTinaSuggestions(
   pathname: string, contextLabel?: string | null, contextKind: TinaContextKind = "page",
 ): Scene & { key: string } {
   const matches = (prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`)
-  const key = pathname === "/" || matches("/home")
+  const normalizedPath = pathname.replace(/\/+$/, "") || "/"
+  const key = normalizedPath === "/plugins/english/page/wordbook"
+    ? "wordbook"
+    : normalizedPath === "/" || matches("/home")
     ? "today"
     : sceneRoutes.find(([, paths]) => paths.some(matches))?.[0] ?? "workspace"
   const scene = scenes[key]

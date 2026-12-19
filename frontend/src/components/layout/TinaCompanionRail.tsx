@@ -34,6 +34,7 @@ const SUGGESTION_ICONS = {
 
 const HEADER_ACTION_CLASS =
   "flex size-11 shrink-0 items-center justify-center rounded-md text-ink-soft transition-colors focus-ring hover:bg-hover-soft hover:text-ink disabled:opacity-45 md:size-7"
+const WORD_BOOK_PLUGIN_CONTEXT = { plugin_id: "english", page: "wordbook" } as const
 
 function useRouteTinaLabel() {
   const { pathname } = useLocation()
@@ -58,6 +59,9 @@ function TinaRailBody({
     tinaCameraPending,
     consumeTinaCamera,
   } = useUI()
+  const routePluginContext = pathname.replace(/\/+$/, "") === "/plugins/english/page/wordbook"
+    ? WORD_BOOK_PLUGIN_CONTEXT
+    : undefined
   const { messages, busy, sessionId, send, updateMessage, startNew, loadSession, skills } = useTinaChat()
   const attachments = useImageAttachments()
   const [input, setInput] = useState("")
@@ -91,9 +95,18 @@ function TinaRailBody({
     if (!tinaPendingPrompt || conversationLocked) return
     const prompt = consumeTinaPrompt()
     if (prompt) {
-      void send(prompt, [])
+      const sendOptions = {
+        displayText: prompt.displayText,
+        pluginContext: prompt.pluginContext ?? routePluginContext,
+        skill: prompt.skill,
+      }
+      if (sendOptions.displayText || sendOptions.pluginContext || sendOptions.skill) {
+        void send(prompt.prompt, [], sendOptions)
+      } else {
+        void send(prompt.prompt, [])
+      }
     }
-  }, [tinaPendingPrompt, conversationLocked, consumeTinaPrompt, send])
+  }, [tinaPendingPrompt, conversationLocked, consumeTinaPrompt, routePluginContext, send])
 
   // 移动端右下角圆形相机岛首次点击也能立即调起相机（Android 壳走系统相机，平板浏览器走内置取景窗）
   useEffect(() => {
@@ -157,7 +170,9 @@ function TinaRailBody({
     const text = input.trim()
     const ids = [...readyIds]
     resetDraft()
-    void send(text || "请帮我看看这张图里的解题步骤与卡点", ids)
+    const prompt = text || "请帮我看看这张图里的解题步骤与卡点"
+    if (routePluginContext) void send(prompt, ids, { pluginContext: routePluginContext })
+    else void send(prompt, ids)
   }
 
   return (
@@ -294,7 +309,13 @@ function TinaRailBody({
                     <button
                       type="button"
                       disabled={conversationLocked}
-                      onClick={() => void send(item.prompt, [])}
+                      onClick={() => {
+                        if (routePluginContext || item.skill) {
+                          void send(item.prompt, [], { pluginContext: routePluginContext, skill: item.skill })
+                        } else {
+                          void send(item.prompt, [])
+                        }
+                      }}
                       className="group -mx-2 flex w-full items-start gap-3 rounded-[10px] px-2 py-3 text-left transition-[background-color,transform] [transition-duration:var(--dur-micro)] ease-out-snappy can-hover:hover:bg-hover-soft active:scale-[0.985] motion-reduce:active:scale-100 disabled:opacity-45 focus-ring"
                     >
                       <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-[8px] bg-sea-subtle text-sea">
@@ -363,7 +384,10 @@ function TinaRailBody({
                       ),
                     },
                   }))
-                  if (followUp && !conversationLocked) void send(followUp, [])
+                  if (followUp && !conversationLocked) {
+                    if (routePluginContext) void send(followUp, [], { pluginContext: routePluginContext })
+                    else void send(followUp, [])
+                  }
                 }}
               />
             )

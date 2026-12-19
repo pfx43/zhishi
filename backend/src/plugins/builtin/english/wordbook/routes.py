@@ -5,8 +5,10 @@
 
 | 方法 | 路径 | 用途 |
 | --- | --- | --- |
-| GET | ``/words?limit=&cursor=&status=`` | 按状态过滤 + 游标分页列出词卡，返回 ``{words, count, total, next_cursor, status}``；页面动态列表用 |
-| GET | ``/stats`` | 每日学习闭环统计，至少含 ``{total, due_today, new_today, mastered_today, goal}`` |
+| GET | ``/words?limit=&cursor=&status=&q=&sort=`` | 搜索、筛选、排序与游标分页 |
+| POST | ``/words/add``, ``/words/update``, ``/words/remove``, ``/words/reopen`` | 生词本增改删与重学 |
+| GET/POST | ``/settings`` | 读取或更新每日目标与每日新词上限 |
+| GET | ``/stats`` | 每日学习闭环统计 |
 
 ``status`` 取值：``all``（默认，全部）/ ``due``（学过且到期）/ ``new``（还没学过）/
 ``mastered``（已掌握，毕业态）。``due`` 不包含已掌握的词——想重学请用
@@ -39,26 +41,26 @@ def _error(exc: AppError) -> dict:
 def build_routes(api) -> list[tuple[str, Callable, tuple[str, ...]]]:
     """构造 ``(path, handler, methods)``，由 ``register()`` 逐个 ``api.route``。"""
 
-    def list_words(limit: int = 20, cursor: str = "", status: str = "all") -> dict:
-        """按状态过滤分页列出词卡（按 record_id 升序；cursor 传上一页的 next_cursor）。
-
-        record_id 是单词的 hash，所以顺序不是字母序；需要按词排序请用
-        ``english_list`` 工具或客户端自己排。
-
-        额外返回 ``total``：页面用 ``stat`` 显示统计、``list`` 只取一页时，
-        用户能对照「共 N 条 / 当前显示前 M 条」，不会误以为词丢了（P2-2）。
-        代价是一次全量扫描；生词本量级（几百到几千）可接受，与 /stats 同源同口径。
-        """
+    def list_words(
+        limit: int = 20,
+        cursor: str = "",
+        status: str = "all",
+        q: str = "",
+        sort: str = "id",
+    ) -> dict:
+        """按查询、状态和排序分页列出词卡。"""
         store.ensure_seeded_safely(api)
         try:
             clean_status = store.normalize_status(status)
             words, next_cursor = store.page_words(
-                api, limit=limit, cursor=cursor, status=clean_status
+                api,
+                limit=limit,
+                cursor=cursor,
+                status=clean_status,
+                query=q,
+                sort=sort,
             )
-            if clean_status == "all":
-                total = int(store.stats_data(api)["total"])
-            else:
-                total = store.count_words(api, status=clean_status)
+            total = store.count_words(api, status=clean_status, query=q)
         except AppError as exc:
             return _error(exc)
         return {
@@ -107,10 +109,62 @@ def build_routes(api) -> list[tuple[str, Callable, tuple[str, ...]]]:
             "word": card.get("word", word),
             "meaning": card.get("meaning", meaning),
             "phonetic": card.get("phonetic", ""),
+            "example": card.get("example", ""),
         }
+
+    def update_word_route(body: dict) -> dict:
+        payload = body if isinstance(body, dict) else {}
+        try:
+            card = store.update_word(
+                api,
+                payload.get("word"),
+                payload.get("meaning"),
+                phonetic=payload.get("phonetic", ""),
+                example=payload.get("example", ""),
+            )
+        except AppError as exc:
+            return _error(exc)
+        return {"ok": True, "word": card}
+
+    def remove_word_route(body: dict) -> dict:
+        payload = body if isinstance(body, dict) else {}
+        try:
+            card = store.remove_word(api, payload.get("word"))
+        except AppError as exc:
+            return _error(exc)
+        return {"ok": True, "word": card.get("word", "")}
+
+    def reopen_word_route(body: dict) -> dict:
+        payload = body if isinstance(body, dict) else {}
+        try:
+            card = store.reopen_word(api, payload.get("word"))
+        except AppError as exc:
+            return _error(exc)
+        return {"ok": True, "word": card}
+
+    def get_settings() -> dict:
+        try:
+            return {"ok": True, **store.get_daily_settings(api)}
+        except AppError as exc:
+            return _error(exc)
+
+    def update_settings(body: dict) -> dict:
+        payload = body if isinstance(body, dict) else {}
+        try:
+            settings = store.set_daily_settings(
+                api, goal=payload.get("goal"), new_limit=payload.get("new_limit")
+            )
+        except AppError as exc:
+            return _error(exc)
+        return {"ok": True, **settings}
 
     return [
         ("/words", list_words, ("GET",)),
         ("/words/add", add_word_route, ("POST",)),
+        ("/words/update", update_word_route, ("POST",)),
+        ("/words/remove", remove_word_route, ("POST",)),
+        ("/words/reopen", reopen_word_route, ("POST",)),
+        ("/settings", get_settings, ("GET",)),
+        ("/settings", update_settings, ("POST",)),
         ("/stats", get_stats, ("GET",)),
     ]

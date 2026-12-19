@@ -7,7 +7,7 @@ import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
-import { TinaChatPanel, type TinaChatPanelHandle } from "@/features/chat/TinaChatPanel"
+import { useUI } from "@/context/UIContext"
 import {
   pluginUiApi,
   systemApi,
@@ -27,6 +27,7 @@ import {
 import { C6Frame } from "./C6Frame"
 import { EnglishListeningPage } from "@/features/english/EnglishListeningPage"
 import { EnglishReviewPage } from "@/features/english/EnglishReviewPage"
+import { EnglishWordbookPage } from "@/features/english/EnglishWordbookPage"
 
 /** host props.context 是外部输入：只挑扁平标量，脏数据直接丢。 */
 function scalarContext(value: unknown): Record<string, string | number | boolean> {
@@ -47,8 +48,8 @@ function scalarContext(value: unknown): Record<string, string | number | boolean
  * 这里只负责取数、加载/空态/错误态、以及多个页面之间的切换。
  * 插件停用 / 卸载 / 页面被删 → 后端返回 404 → 这里显示友好空态，不白屏。
  *
- * 宿主组件（``host: tina.chat``）在这里接真实实现：左侧嵌 ``TinaChatPanel``，
- * 页面按钮的 host 动作通过命令式 ``send(text, context)`` 发给它。
+ * ``host: tina.chat`` 仅作为可信上下文锚点。所有插件 host 发送动作都转发到
+ * 全局 Tina 伴读栏，页面画布不创建独立聊天面板。
  */
 export function PluginPage() {
   const { pluginId, pageName } = useParams()
@@ -66,7 +67,7 @@ function PluginHost() {
   const [page, setPage] = useState<PluginPageEntry | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState("")
-  const chatRef = useRef<TinaChatPanelHandle>(null)
+  const { openTinaWithPrompt } = useUI()
   // 快速切换插件/页面时只接受「最后一次」请求的响应（P3-5）
   const loadSeq = useRef(0)
 
@@ -135,37 +136,20 @@ function PluginHost() {
     [pluginId],
   )
 
-  const renderHost = useCallback(
-    (component: string, props: Record<string, unknown>) => {
-      if (component !== "tina.chat" || !chatPluginContext) return null
-      const context = scalarContext(props.context)
-      return (
-        <TinaChatPanel
-          // 换插件/换页面必须换一个面板实例：否则 Tina 会话会跨插件串台（P3-4）
-          key={`${pluginId}:${page?.name ?? ""}`}
-          ref={chatRef}
-          compact={props.compact !== false}
-          title={typeof props.title === "string" ? props.title : undefined}
-          placeholder={typeof props.placeholder === "string" ? props.placeholder : undefined}
-          initialMessage={
-            typeof props.initialMessage === "string" ? props.initialMessage : undefined
-          }
-          pluginContext={
-            Object.keys(context).length > 0
-              ? { ...chatPluginContext, context }
-              : chatPluginContext
-          }
-        />
-      )
-    },
-    [chatPluginContext, pluginId, page?.name],
-  )
+  const renderHost = useCallback(() => null, [])
 
   // 页面按钮的 host 动作：目前只有 tina.chat 的 send
   const handleHostAction = useCallback((action: PluginHostAction) => {
-    if (action.component !== "tina.chat" || action.method !== "send") return
-    chatRef.current?.send(action.args.text, action.args.context)
-  }, [])
+    if (action.component !== "tina.chat" || action.method !== "send" || !chatPluginContext) return
+    const context = scalarContext(action.args.context)
+    const pluginContext = Object.keys(context).length > 0
+      ? { ...chatPluginContext, context }
+      : chatPluginContext
+    openTinaWithPrompt(action.args.text, {
+      pluginContext,
+      ...(pluginId === "english" ? { skill: { plugin_id: "english", name: "背单词" } } : {}),
+    })
+  }, [chatPluginContext, openTinaWithPrompt, pluginId])
 
   // C6 自定义界面（sandbox iframe）：由宿主在这里接真实实现——换短期 token、
   // 拼 iframe src、握手、高度同步；渲染器本身不碰网络/URL。
@@ -238,6 +222,8 @@ function PluginHost() {
       ) : page ? (
         pluginId === "english" && page.name === "listening" ? (
           <EnglishListeningPage />
+        ) : pluginId === "english" && page.name === "wordbook" ? (
+          <EnglishWordbookPage />
         ) : pluginId === "english" && page.name === "review" ? (
           <EnglishReviewPage />
         ) : (

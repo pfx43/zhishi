@@ -13,7 +13,8 @@
 import { useTinaSkills } from "@/features/chat/useTinaSkills"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
-import { ApiError, CHAT_SESSION_DELETED_EVENT, chatApi, normalizeChatHistory, type ChatSkillSelection } from "@/lib/api"
+import { ApiError, CHAT_SESSION_DELETED_EVENT, chatApi, normalizeChatHistory, type ChatSkillSelection, type PluginChatContext } from "@/lib/api"
+import { WORD_BOOK_MUTATED_EVENT } from "@/lib/englishWordbook"
 import { createSmoothStream } from "@/features/chat/smoothStream"
 import type { ChatMessage } from "@/types"
 import type { ChatQuestionWidget } from "@/features/chat/ChatQuestionCard"
@@ -64,6 +65,8 @@ export type SendOptions = {
   displayText?: string
   /** 显式指定本轮技能（如从首页携带进入全屏 /tina 时） */
   skill?: ChatSkillSelection
+  /** 本轮插件页面上下文，只在请求时传给 Tina。 */
+  pluginContext?: PluginChatContext
 }
 
 /** 流式过程中把未闭合的情绪标记半截隐藏掉，避免闪 `[NOR` */
@@ -284,6 +287,7 @@ export function useTinaChat() {
             content,
             session_id: activeSessionId ?? undefined,
             skills: activeSkill ? [activeSkill] : undefined,
+            plugin_context: opts.pluginContext,
             attachments: attachmentIds.length ? attachmentIds : undefined,
             onChunk: (chunk) => {
               if (chunk.session_id && !activeSessionId && !sessionIdRef.current) {
@@ -294,6 +298,9 @@ export function useTinaChat() {
                   sessionIdRef.current = sid
                   setSessionId(sid)
                 }
+              }
+              if (chunk.event === "assistant_saved" && opts.pluginContext?.plugin_id === "english") {
+                window.dispatchEvent(new Event(WORD_BOOK_MUTATED_EVENT))
               }
               // 只把正文塞进打字机；reasoning 不展示
               if (typeof chunk.content === "string") {

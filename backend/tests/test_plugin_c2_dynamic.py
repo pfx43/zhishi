@@ -533,61 +533,51 @@ def loaded_builtins():
     yield
 
 
-def test_english_wordbook_page_uses_dynamic_stat_and_list(loaded_builtins):
+def test_english_wordbook_page_preserves_context_anchor_and_management_routes(loaded_builtins):
     entry = plugin_registry.page_entry("english", "wordbook")
     assert entry is not None
     layout = entry["layout"]
-    assert layout["type"] == "split"
-    # host 左栏保持（P3）
-    assert layout["left"]["type"] == "host"
+    # 原生页面使用宿主标记保留可信插件上下文校验，不在画布中渲染聊天。
     assert count_host_nodes(layout) == 1
 
-    right = layout["right"]
-    stat = next(child for child in right["children"] if child["type"] == "stat")
-    dynamic_list = next(child for child in right["children"] if child["type"] == "list")
-    buttons = [child for child in right["children"] if child["type"] == "button"]
-    assert len(buttons) == 2
-    assert stat["source"] == {"route": "/stats", "method": "GET"}
-    assert stat["value_path"] == "total"
-    assert dynamic_list["source"]["route"] == "/words"
-    assert dynamic_list["source"]["items_path"] == "words"
-    # P2-2：一页取 100 条并用 total 如实提示「共 N 条，已显示前 M 条」；
-    # v1 不做 cursor 分页 → source 里不应再有 cursor_path。
-    assert dynamic_list["source"]["params"] == {"limit": "100"}
-    assert dynamic_list["source"]["total_path"] == "total"
-    assert "cursor_path" not in dynamic_list["source"]
-    assert dynamic_list["item"]["title"] == "word"
-    assert dynamic_list["item"]["subtitle"] == "meaning"
-    assert dynamic_list["item"]["badge"] == "phonetic"
-    # 页面引用的两个接口都是本插件已注册路由
-    registered = {
-        (path, str(method).upper())
-        for path, _handler, methods in plugin_registry._apis["english"].routes
-        for method in methods
-    }
-    for source in dynamic_source_entries(layout):
-        assert (source["route"], source["method"]) in registered
+    assert layout == {"type": "host", "component": "tina.chat"}
+    assert plugin_registry.host_ui_allowed("english", "wordbook") is True
+
+
+def test_wordbook_management_routes_are_registered(loaded_builtins):
+    api = plugin_registry._apis["english"]
+    routes: dict[str, set[str]] = {}
+    for path, _handler, methods in api.routes:
+        routes.setdefault(path, set()).update(methods)
+    assert routes["/words"] == {"GET"}
+    assert routes["/words/add"] == {"POST"}
+    assert routes["/words/update"] == {"POST"}
+    assert routes["/words/remove"] == {"POST"}
+    assert routes["/words/reopen"] == {"POST"}
+    assert routes["/settings"] == {"GET", "POST"}
 
 
 def test_wordbook_words_route_returns_total_for_dynamic_list(loaded_builtins, monkeypatch):
-    """/words 必须返回 total，页面才能显示「共 N 条，已显示前 M 条」。"""
-    import sys
-
-    # 生词本已迁到 official_plugins，动态加载成 zhishi_plugin_english_wordbook；
-    # 路由 handler 引用的是**动态模块**的 store，monkeypatch 必须打在同一份模块上。
+    """列表路由把搜索和排序参数传给同一套词库查询。"""
     from src.plugins.builtin.english.wordbook import store
 
     api = plugin_registry._apis["english"]
     handlers = {path: handler for path, handler, _methods in api.routes}
+    received = {}
     monkeypatch.setattr(store, "ensure_seeded_safely", lambda _api: 0)
-    monkeypatch.setattr(store, "page_words", lambda *_a, **_k: ([{"word": "a"}], None))
-    monkeypatch.setattr(
-        store, "stats_data", lambda _api: {"total": 600, "due_today": 1, "learned_today": 0}
-    )
-    result = handlers["/words"](limit=100)
+
+    def page_words(_api, **options):
+        received.update(options)
+        return ([{"word": "apple", "meaning": "苹果"}], None)
+
+    monkeypatch.setattr(store, "page_words", page_words)
+    monkeypatch.setattr(store, "count_words", lambda _api, **_options: 1)
+    result = handlers["/words"](limit=100, q="apple", sort="alpha")
     assert result["ok"] is True
-    assert result["total"] == 600
+    assert result["total"] == 1
     assert result["count"] == 1
+    assert received["query"] == "apple"
+    assert received["sort"] == "alpha"
 
 
 _PLUGIN_ID = "c2-broken-demo"
