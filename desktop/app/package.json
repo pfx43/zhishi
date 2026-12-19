@@ -7,7 +7,7 @@
   "scripts": {
     "start": "electron .",
     "start:dev": "electron . --dev",
-    "icon": "\"../../.venv/Scripts/python.exe\" build/make_icon.py",
+    "icon": "\"..\\..\\.venv\\Scripts\\python.exe\" build/make_icon.py",
     "pack": "npm run icon && electron-builder --win dir --x64",
     "dist": "npm run icon && electron-builder --win nsis --x64"
   },

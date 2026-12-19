@@ -3,4 +3,4 @@
 from __future__ import annotations
 
 APP_VERSION = "0.4.1"
-GIT_SHA = "3bd5007"
+GIT_SHA = "c54340a"

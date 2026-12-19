@@ -164,6 +164,8 @@ android-probe/.gradle/
 android-probe/app/src/main/python/src/
 android-probe/app/src/main/python/prompts/
 android-probe/app/src/main/python/web/
+android-probe/app/src/main/python/skills/
+android-probe/app/src/main/python/_build_config.py
 
 # Android local embedding model (90MB, copied manually before build; see android-probe/README-onnx.md)
 android-probe/app/src/main/assets/models/
