@@ -278,7 +278,7 @@ PDF/阅读：
   - 恢复同步；
 - 显示云空间用量；空间满时不能继续上传；
 - 短效 LLM 网关 Key 由客户端后台线程自动续期（3–7 分钟随机过期，按设备绑定）；
-- 退出登录会清空本地凭据、停止续期线程并切回匿名数据；下次需要重新登录。
+- 退出登录会清空当前账号库与匿名设备库的本地会话、清空本地凭据、停止续期线程并切回匿名数据；下次需要重新登录（退出接口公开且幂等，丢 Cookie 也能调用）；
 
 > 云存储是「按资料项」的能力，不等同于全量盘同步；跨设备以云端同步和资料下载为准。
 
@@ -418,12 +418,12 @@ Electron 桌面壳 / 浏览器 / Android APK（Chaquopy 内嵌后端 + WebView�
 - 登录后：笔记、学习进度、答题记录等同步到 zhixu；多设备共享账号数据；
 - 云存储：资料文件按需上传/下载/暂停，和业务数据同步分开；
 - 短效网关 Key：客户端领取 3–7 分钟随机过期 Key，设备绑定，后台续期；服务端防多账号滥用；
-- 当前账号是进程级全局状态：有活跃账号会话时拒绝直接切换不同账号，必须先退出登录（见 P1 修复）。
+- 当前账号是进程级全局状态：**当前请求已有其他账号的有效登录态**时拒绝直接切换不同账号，必须先退出登录（只认请求携带的有效会话，不扫描库里的残留会话行，避免丢 Cookie 后被 409 锁死）。
 
 ### 4.8 安全与失败策略
 
 - **不把本地 tina.env 作为 LLM 兜底**：未登录/网关 Key 未就绪时明确返回 `LLM_NOT_READY`，不静默降级；
-- **会话安全**：`device-session` 需要有效本地会话；退出登录清凭据/会话/续期线程；
+- **会话安全**：`device-session` 需要有效本地会话；退出登录清当前账号库与匿名设备库会话、清凭据/停续期线程；`POST /auth/logout` 公开放行并做同源校验；
 - **插件信任**：manifest 的 `official` 不参与信任；本地 sha256 → verified 是当前实现，需按受信包对待；
 - **沙箱边界**：explicit 只是进程隔离 + API 收窄，不是 OS 级沙箱；安装版/Android Chaquopy 不提供沙箱所需的独立子进程解释器时 fail-closed；
 - **上传/解析限制**：当前上传/预览/zip 仍有全量读内存问题，已知风险，见 KNOWN_ISSUES。
@@ -526,7 +526,7 @@ Electron 桌面壳 / 浏览器 / Android APK（Chaquopy 内嵌后端 + WebView�
 
 1. `LoginPage` 调 `authApi.zhixuLogin()` → `POST /api/v1/auth/zhixu/login`。
 2. `api/auth.py`：
-   - 先用 `AuthSession` 检查是否已有其他账号的活跃会话，有则 409，防止全局账号被悄悄切走；
+   - 先用本次请求的 Cookie 解析当前有效会话；只有当前请求确实持有其他账号的有效登录态时才 409，防止全局账号被悄悄切走；库里残留的未过期会话行（丢 Cookie / 旧库遗留）不算活跃会话；
    - 调 `core/zhixu_client.py` 的 `login()` 拿云端 access token；
    - 调 `zhixu_client.issue_gateway_key()` 向**云端 zhixu** 请求 `POST /api/v1/auth/gateway-key` 领短效 Key（本地无此路由）；
    - 把 token、api_key、llm_base_url、过期/签发时间写入 `ZhixuAccount`；
@@ -534,7 +534,7 @@ Electron 桌面壳 / 浏览器 / Android APK（Chaquopy 内嵌后端 + WebView�
    - `_ensure_local_user` / `auth_service.create_session` 建立本地 `AuthUser/AuthSession`，设置 HttpOnly 的 `zhishi_session` Cookie；
    - 登录后另起后台线程做一次 push/pull 补同步。
 3. `AuthContext` 启动时查 `GET /auth/status`；有本地 Cookie 即恢复；`device-session` 现在也只接受已有有效本地会话的客户端。
-4. `POST /auth/logout` 删除全部本地会话、停止续期线程、清空 `ZhixuAccount` 凭据并 `switch_user(None)` 切回匿名库。
+4. `POST /auth/logout` 公开且幂等（免登录可调、同源校验）：删除当前账号库与匿名设备库的全部本地会话、停止续期线程、清空 `ZhixuAccount` 凭据并 `switch_user(None)` 切回匿名库；丢失 Cookie 时也能清掉残留状态，随后可正常重新登录。
 
 **短效 Key 续期**
 
@@ -779,7 +779,7 @@ Electron 桌面壳 / 浏览器 / Android APK（Chaquopy 内嵌后端 + WebView�
 
 - 登录后 `api/auth.py` 调 `/auth/gateway-key` 领 Key，写 `ZhixuAccount`；`gateway_key_refresher` 在过期前约 30 秒续期；
 - LLM/OCR 每次请求读最新 Key（`_GatewayDeviceHeader` / `call_gateway`），服务端签发新 Key 时吊销旧 Key；OCR 遇 401/403 会重取最新 Key 重试一次，LLM 不做 401 自动重试；续期线程遇 401/403 停止并需重新登录；无本地 `tina.env` 兜底；
-- 当前账号是进程级全局；不同账号登录会被 409 拦截，必须先退出登录；退出时停线程、清凭据、切匿名库。
+- 当前账号是进程级全局；当前请求持有其他账号有效会话时登录会被 409 拦截，必须先退出登录；退出时停线程、清当前库与匿名设备库会话、清凭据、切匿名库（丢 Cookie 时也可直接调公开的 logout 清理，或直接重新登录）。
 
 ---
 

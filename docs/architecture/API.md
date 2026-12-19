@@ -476,7 +476,11 @@ Cookie: zhishi_session=...
 { "ok": true }
 ```
 
-响应同时带 `Set-Cookie: zhishi_session=""; ... Max-Age=0` 清 Cookie。
+- **公开且幂等**：不要求 Cookie 有效；会话已失效/浏览器丢了 Cookie 也返回 `200`，
+  并清理当前库与匿名设备库的全部 `auth_sessions`、停止该账号的网关 Key 续期线程、
+  清空 `ZhixuAccount` 凭据并 `switch_user(None)` 切回匿名库；
+- 跨站请求（`Origin` 与 `Host` 不同源，或 `Sec-Fetch-Site: cross-site`）返回 `403`；
+- 响应同时带 `Set-Cookie: zhishi_session=""; ... Max-Age=0` 清 Cookie。
 
 ### 5.5 `GET /auth/me`
 
@@ -516,7 +520,11 @@ Content-Type: application/json
 | 连不上 zhixu | `502`，`detail` 透传上游 |
 | 超时 | `504` |
 | 未返回 access_token | `502 {"detail":"zhixu 未返回 access_token，请检查服务器地址是否正确"}` |
+| 当前请求已有其他账号的有效登录态 | `409 {"detail":"当前设备已有账号在使用，请先退出登录再切换账号"}` |
 | 频率限制 | `429` |
+
+> 账号切换保护只认**本次请求实际携带的有效会话**；库里的残留/过期会话行、
+> 浏览器已丢失 Cookie 的会话不会阻止登录。
 
 ### 5.7 `POST /auth/zhixu/register`
 

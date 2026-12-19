@@ -150,6 +150,9 @@ _PUBLIC_API = {
     "/api/v1/auth/status",
     "/api/v1/auth/setup",
     "/api/v1/auth/login",
+    # 退出登录必须幂等可调：库里有未过期会话但客户端丢了 Cookie 时，
+    # 若不公开放行就会「登不出去、也登不进来」（handler 内部再做同源校验）
+    "/api/v1/auth/logout",
     # 云端账号（zhixu）：登录页此时还没有本地会话，必须放行
     "/api/v1/auth/zhixu/status",
     "/api/v1/auth/zhixu/login",
