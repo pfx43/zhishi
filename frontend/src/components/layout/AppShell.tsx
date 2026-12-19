@@ -141,7 +141,7 @@ function AppShellFrame({
   hideMobileBar = DEFAULT_SHELL_CONFIG.hideMobileBar,
 }: AppShellProps) {
   const {
-    mobileMenuOpen, setMobileMenuOpen, sidebarCollapsed, setSidebarCollapsed,
+    mobileMenuOpen, setMobileMenuOpen,
     setTinaOpen, aiRailSide, tinaOpen, setTinaContextPath,
   } = useUI()
   const { pathname, search } = useLocation()
@@ -197,20 +197,8 @@ function AppShellFrame({
 
   return (
     <div className="relative flex h-full overflow-hidden bg-shell text-ink">
-      {/* 仅平板窄轨展开时的轻遮罩 */}
-      <div
-        className={cn(
-          "fixed inset-0 z-[40] hidden bg-black/[0.08] transition-opacity ease-fluid md:max-lg:block",
-          (sidebarCollapsed || collapseForTina)
-            ? "pointer-events-none opacity-0 [transition-duration:var(--dur-panel-close)]"
-            : "opacity-100 [transition-duration:var(--dur-panel-open)]",
-        )}
-        onClick={() => setSidebarCollapsed(true)}
-        aria-hidden="true"
-      />
-
       {/* 桌面/平板左侧无框贴边侧栏（直接落于 bg-shell 暖灰无缝底盘） */}
-      <div className="hidden h-full shrink-0 flex-col md:flex md:max-lg:relative md:max-lg:z-[41]">
+      <div className="hidden h-full shrink-0 flex-col md:flex">
         <Sidebar forceCollapsed={collapseForTina} />
       </div>
 

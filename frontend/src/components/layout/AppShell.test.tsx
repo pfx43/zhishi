@@ -153,6 +153,18 @@ describe("AppShell · 双端无框壳层与移动端 iOS 26 悬浮导航", () =>
     expect(companion).not.toHaveAttribute("aria-current")
   })
 
+  it("侧栏展开时外壳不渲染压暗遮罩或窄屏侧栏抬升层级", () => {
+    const { container } = renderShell("/")
+    const shell = container.firstElementChild
+    if (!shell) throw new Error("缺少 AppShell 根容器")
+    const shellScrims = [...shell.children].filter(
+      (el) => el.getAttribute("aria-hidden") === "true" && !el.classList.contains("md:hidden"),
+    )
+    expect(shellScrims).toHaveLength(0)
+    const sidebarWrapper = screen.getByTestId("sidebar").parentElement
+    expect(sidebarWrapper?.className ?? "").not.toMatch(/md:max-lg:|z-\[/)
+  })
+
   it("软键盘弹起（keyboardInset > 80）时隐藏底栏并垫高底部避让键盘", () => {
     mocks.keyboardInset = 280
     renderShell("/")
