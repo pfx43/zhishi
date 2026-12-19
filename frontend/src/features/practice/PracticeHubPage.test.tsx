@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event"
 import { Link, MemoryRouter, useLocation } from "react-router-dom"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 import { PAGE_SYNC_EVENT } from "@/hooks/usePageSync"
+import { clearPageCache } from "@/lib/pageCache"
 import { PracticeHubPage } from "./PracticeHubPage"
 
 const api = vi.hoisted(() => ({
@@ -46,6 +47,7 @@ const retest = () => screen.getByRole("button", { name: /一键错题重做|一�
 describe("PracticeHubPage", () => {
   beforeEach(() => {
     vi.resetAllMocks()
+    clearPageCache()
     localStorage.removeItem("zhujian.blankRedo")
     api.listSessionHistory.mockResolvedValue({ sessions: [original] })
     api.listActiveSessions.mockResolvedValue({ sessions: [] })

@@ -5,6 +5,7 @@
  * 动画只用 CSS（animate-content-reveal + transition），不引 framer-motion。
  */
 
+import type { CSSProperties } from "react"
 import { ArrowUpRight, BookOpen, CheckSquare, Library, MoreHorizontal } from "lucide-react"
 import type { LucideIcon } from "lucide-react"
 
@@ -73,10 +74,10 @@ export function QuickCards({
             type="button"
             onClick={() => onOpen(card.mode)}
             aria-label={`打开${card.title}画布`}
-            style={{ animationDelay: `${index * 40}ms` }}
+            style={{ "--stagger-index": index } as CSSProperties}
             className={cn(
               "group relative overflow-hidden rounded-xl border border-line-soft bg-surface p-3.5 text-left",
-              "shadow-xs transition-[background-color,border-color,color,box-shadow] duration-200 animate-content-reveal",
+              "shadow-xs transition-[background-color,border-color,color,box-shadow] duration-200 animate-stagger-item",
               "hover:-translate-y-0.5 hover:border-sea/40 hover:shadow-sm",
               "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sea/30",
               "sm:p-4",

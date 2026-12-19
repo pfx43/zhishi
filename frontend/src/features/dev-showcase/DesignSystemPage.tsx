@@ -28,6 +28,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { SearchInput } from "@/components/ui/search-input"
+import { SegmentedTabs } from "@/components/ui/segmented-tabs"
 import { Badge } from "@/components/ui/badge"
 import { Switch } from "@/components/ui/switch"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -208,6 +209,8 @@ function MotionPreview() {
   const [route, setRoute] = useState<{ path: string; kind: RouteTransitionKind; label: string }>({
     path: "/", kind: "none", label: "今日",
   })
+  const [revealKey, setRevealKey] = useState(0)
+  const [segValue, setSegValue] = useState("all")
   const inDetail = route.path === "/library/example"
   const activeTab = MOTION_TABS.findIndex(({ path }) => path === (inDetail ? "/library" : route.path))
 
@@ -283,6 +286,33 @@ function MotionPreview() {
         <Button type="button" size="sm" variant="outline" disabled={!inDetail} onClick={() => navigatePreview("/library", "资料")}>
           返回资料
         </Button>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line-light pt-3">
+        <SegmentedTabs
+          size="sm"
+          value={segValue}
+          onChange={setSegValue}
+          tabs={[
+            { value: "all", label: "全部" },
+            { value: "notes", label: "笔记" },
+            { value: "tips", label: "阅读摘录" },
+          ]}
+        />
+        <Button type="button" size="sm" variant="ghost" onClick={() => setRevealKey((n) => n + 1)}>
+          重播显现与轻错峰
+        </Button>
+      </div>
+      <div key={revealKey} className="grid grid-cols-3 gap-2">
+        {[0, 1, 2].map((index) => (
+          <div
+            key={index}
+            style={{ "--stagger-index": index } as React.CSSProperties}
+            className="animate-stagger-item rounded-lg border border-line-light bg-surface px-3 py-2 text-caption text-ink-soft"
+          >
+            内容块 {index + 1} · {index * 30}ms
+          </div>
+        ))}
       </div>
     </div>
   )

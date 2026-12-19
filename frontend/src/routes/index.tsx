@@ -66,10 +66,7 @@ function RequireServer({ children }: { children: React.ReactElement }) {
   })
 
   useEffect(() => {
-    if (serverChecked) {
-      setStatus(serverOk ? "ok" : "fail")
-      return
-    }
+    if (serverChecked) return
     let cancelled = false
     checkServer().then((ok) => {
       if (cancelled) return
@@ -78,7 +75,7 @@ function RequireServer({ children }: { children: React.ReactElement }) {
     return () => {
       cancelled = true
     }
-  }, [checkServer, serverChecked, serverOk])
+  }, [checkServer, serverChecked])
 
   if (!isServerConfigured()) return <Navigate to="/setup" replace />
   const effectiveStatus = serverChecked ? (serverOk ? "ok" : "fail") : status

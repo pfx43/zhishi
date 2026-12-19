@@ -155,16 +155,16 @@ function DashboardWorkspace({ api, account }: ReturnType<typeof usePlanningIdent
   )
 
   useEffect(() => {
-    if (!today && !goalText && !activity && !streak && !stats) return
+    if (snapshot?.day !== schedule.today) return
     setPageCache<DashboardCache>(cacheKey, {
-      today: snapshot?.data,
-      day: snapshot?.day,
+      today: snapshot.data,
+      day: snapshot.day,
       activity,
       streak,
       stats,
       goalText,
     })
-  }, [cacheKey, snapshot, today, activity, streak, stats, goalText])
+  }, [cacheKey, schedule.today, snapshot, activity, streak, stats, goalText])
 
   useEffect(() => {
     const onTasks = (ev: Event) => {

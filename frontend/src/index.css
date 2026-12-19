@@ -367,10 +367,10 @@
   animation-delay: calc(min(var(--stagger-index, 0), 5) * var(--dur-stagger-step));
 }
 
-/* SegmentedTabs 滑动激活胶囊 */
+/* SegmentedTabs 滑动激活胶囊（仅动画 GPU clip-path，避免 width 触发重排与圆角变形） */
 .segmented-tab-pill {
-  transition: transform var(--dur-normal) var(--ease-fluid), width var(--dur-normal) var(--ease-fluid), opacity var(--dur-micro) var(--ease-out-snappy);
-  will-change: transform, width;
+  transition: clip-path var(--dur-normal) var(--ease-fluid);
+  will-change: clip-path;
 }
 
 @keyframes day-next {

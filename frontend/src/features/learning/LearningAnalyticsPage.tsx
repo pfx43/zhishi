@@ -110,7 +110,11 @@ export function LearningAnalyticsPage() {
           const list = Array.isArray(res?.achievements) ? res.achievements : []
           setAchievements(list)
           const prev = getPageCache<AnalyticsCache>(ANALYTICS_CACHE_KEY)
-          if (prev) setPageCache<AnalyticsCache>(ANALYTICS_CACHE_KEY, { ...prev, achievements: list })
+          setPageCache<AnalyticsCache>(ANALYTICS_CACHE_KEY, {
+            stats: prev?.stats ?? null,
+            tagStats: prev?.tagStats ?? null,
+            achievements: list,
+          })
         }
       })
       .catch(() => {

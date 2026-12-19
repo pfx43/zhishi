@@ -15,6 +15,7 @@ import { useKbDocuments } from "@/hooks/useKbDocuments"
 import { onPageSynced, usePageSync } from "@/hooks/usePageSync"
 import { analyticsApi, quizApi, studyPlanApi, trainingApi } from "@/lib/api"
 import { getBlankRedoPref, setBlankRedoPref } from "@/lib/blankRedo"
+import { getPageCache, setPageCache } from "@/lib/pageCache"
 import { cn, formatAccuracy } from "@/lib/utils"
 import type { DocumentProgress, KnowledgeDoc, QuizResults, QuizSession, QuizSessionSummary, TagStatsResult } from "@/types"
 
@@ -123,6 +124,17 @@ function RowLabel({ title, detail, icon, fromAnalytics }: {
   )
 }
 
+type PracticeHubCache = {
+  sessions: QuizSessionSummary[]
+  activeSessions: QuizSessionSummary[] | null
+  plans: StudyPlanListItem[]
+  tagStats: TagStatsResult | null
+  examDocIds: string[]
+  documentProgress: Array<[string, DocumentProgress]>
+}
+
+const PRACTICE_CACHE_KEY = "practice:hub"
+
 /** 模板 B：刷题大厅，桌面使用发丝线列表，手机使用 InsetGroup。 */
 export function PracticeHubPage() {
   const navigate = useNavigate()
@@ -135,14 +147,17 @@ export function PracticeHubPage() {
     documents, loadingCollections, loadingDocuments, refreshDocuments,
   } = useKbDocuments({ preferZone: "study" })
 
+  const cached = getPageCache<PracticeHubCache>(PRACTICE_CACHE_KEY)
   const [blankRedo, setBlankRedo] = useState(() => getBlankRedoPref())
-  const [sessions, setSessions] = useState<QuizSessionSummary[]>([])
-  const [activeSessions, setActiveSessions] = useState<QuizSessionSummary[] | null>(null)
-  const [plans, setPlans] = useState<StudyPlanListItem[]>([])
-  const [tagStats, setTagStats] = useState<TagStatsResult | null>(null)
-  const [examDocIds, setExamDocIds] = useState<Set<string>>(new Set())
-  const [documentProgress, setDocumentProgress] = useState<Map<string, DocumentProgress>>(new Map())
-  const [loading, setLoading] = useState(true)
+  const [sessions, setSessions] = useState<QuizSessionSummary[]>(cached?.sessions ?? [])
+  const [activeSessions, setActiveSessions] = useState<QuizSessionSummary[] | null>(cached?.activeSessions ?? null)
+  const [plans, setPlans] = useState<StudyPlanListItem[]>(cached?.plans ?? [])
+  const [tagStats, setTagStats] = useState<TagStatsResult | null>(cached?.tagStats ?? null)
+  const [examDocIds, setExamDocIds] = useState<Set<string>>(() => new Set(cached?.examDocIds ?? []))
+  const [documentProgress, setDocumentProgress] = useState<Map<string, DocumentProgress>>(
+    () => new Map(cached?.documentProgress ?? []),
+  )
+  const [loading, setLoading] = useState(!cached)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
   const [startingDocId, setStartingDocId] = useState<string | null>(null)
@@ -175,14 +190,30 @@ export function PracticeHubPage() {
 
   useEffect(() => {
     let cancelled = false
-    setLoading(true)
+    if (!getPageCache<PracticeHubCache>(PRACTICE_CACHE_KEY)) setLoading(true)
     setLoadError(null)
+    const patchCache = (patch: Partial<PracticeHubCache>) => {
+      const prev = getPageCache<PracticeHubCache>(PRACTICE_CACHE_KEY) ?? {
+        sessions: [],
+        activeSessions: null,
+        plans: [],
+        tagStats: null,
+        examDocIds: [],
+        documentProgress: [],
+      }
+      setPageCache<PracticeHubCache>(PRACTICE_CACHE_KEY, { ...prev, ...patch })
+    }
     quizApi.listSessionHistory(SESSION_HISTORY_LIMIT)
       .then((res) => {
-        if (!cancelled) setSessions(res.sessions ?? [])
+        if (cancelled) return
+        const nextSessions = res.sessions ?? []
+        setSessions(nextSessions)
+        patchCache({ sessions: nextSessions })
       })
       .catch((err: unknown) => {
-        if (!cancelled) setLoadError(err instanceof Error ? err.message : "刷题记录加载失败")
+        if (!cancelled && !getPageCache<PracticeHubCache>(PRACTICE_CACHE_KEY)) {
+          setLoadError(err instanceof Error ? err.message : "刷题记录加载失败")
+        }
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -190,7 +221,10 @@ export function PracticeHubPage() {
 
     void quizApi.listActiveSessions().catch(() => null)
       .then((res) => {
-        if (!cancelled) setActiveSessions(res?.sessions ?? null)
+        if (cancelled) return
+        const nextActive = res?.sessions ?? null
+        setActiveSessions(nextActive)
+        if (nextActive !== null) patchCache({ activeSessions: nextActive })
       })
 
     void Promise.all([
@@ -200,11 +234,20 @@ export function PracticeHubPage() {
       analyticsApi.getStats().catch(() => null),
     ]).then(([planRes, tags, exams, stats]) => {
       if (cancelled) return
-      setPlans(planRes?.plans ?? [])
-      setTagStats(tags)
+      const nextPlans = planRes?.plans ?? []
       const papers = Array.isArray(exams) ? exams : exams.papers ?? []
-      setExamDocIds(new Set(papers.map((paper) => paper.document_id || paper.id)))
-      setDocumentProgress(new Map((stats?.document_progress ?? []).map((entry) => [entry.document_id, entry])))
+      const nextExamIds = papers.map((paper) => paper.document_id || paper.id)
+      const nextProgressEntries: Array<[string, DocumentProgress]> = (stats?.document_progress ?? []).map((entry) => [entry.document_id, entry])
+      setPlans(nextPlans)
+      setTagStats(tags)
+      setExamDocIds(new Set(nextExamIds))
+      setDocumentProgress(new Map(nextProgressEntries))
+      patchCache({
+        plans: nextPlans,
+        tagStats: tags,
+        examDocIds: nextExamIds,
+        documentProgress: nextProgressEntries,
+      })
     })
     return () => {
       cancelled = true

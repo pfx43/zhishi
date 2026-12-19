@@ -126,23 +126,28 @@ export function NotesPage() {
       notesApi.listFolders(),
     ]).then(([all, folderRes]) => {
       if (cancelled) return
-      const items = all.status === "fulfilled" ? all.value.notes || [] : []
-      const nextTips = items.filter((n) => n.note_type === "tip")
-      const nextNotes = items.filter((n) => n.note_type !== "tip")
-      const nextFolders = folderRes.status === "fulfilled"
-        ? (folderRes.value.folders || []).filter((f) => f.name !== "tip")
-        : []
-      setTips(nextTips)
-      setNotes(nextNotes)
-      if (folderRes.status === "fulfilled") {
-        setFolders(nextFolders)
-      }
       if (all.status === "fulfilled") {
+        const items = all.value.notes || []
+        const nextTips = items.filter((n) => n.note_type === "tip")
+        const nextNotes = items.filter((n) => n.note_type !== "tip")
+        setTips(nextTips)
+        setNotes(nextNotes)
+        const nextFolders = folderRes.status === "fulfilled"
+          ? (folderRes.value.folders || []).filter((f) => f.name !== "tip")
+          : (getPageCache<NotesHubCache>(NOTES_CACHE_KEY)?.folders ?? [])
+        if (folderRes.status === "fulfilled") {
+          setFolders(nextFolders)
+        }
         setPageCache<NotesHubCache>(NOTES_CACHE_KEY, {
           notes: nextNotes,
           tips: nextTips,
-          folders: folderRes.status === "fulfilled" ? nextFolders : (getPageCache<NotesHubCache>(NOTES_CACHE_KEY)?.folders ?? []),
+          folders: nextFolders,
         })
+      } else if (folderRes.status === "fulfilled") {
+        const nextFolders = (folderRes.value.folders || []).filter((f) => f.name !== "tip")
+        setFolders(nextFolders)
+        const prev = getPageCache<NotesHubCache>(NOTES_CACHE_KEY)
+        if (prev) setPageCache<NotesHubCache>(NOTES_CACHE_KEY, { ...prev, folders: nextFolders })
       }
     }).finally(() => {
       if (!cancelled) setLoading(false)
@@ -247,10 +252,22 @@ export function NotesPage() {
               <Skeleton className="h-9 w-full rounded-[10px]" />
               <Skeleton className="h-9 w-4/5 rounded-[10px]" />
             </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              <Skeleton className="h-[144px] w-full rounded-xl" />
-              <Skeleton className="h-[144px] w-full rounded-xl" />
-              <Skeleton className="h-[144px] w-full rounded-xl" />
+            <div className="divide-y divide-line-light border-t border-line-light">
+              <div className="space-y-2 py-4">
+                <Skeleton className="h-5 w-2/5 rounded" />
+                <Skeleton className="h-4 w-4/5 rounded" />
+                <Skeleton className="h-3.5 w-28 rounded" />
+              </div>
+              <div className="space-y-2 py-4">
+                <Skeleton className="h-5 w-1/3 rounded" />
+                <Skeleton className="h-4 w-3/4 rounded" />
+                <Skeleton className="h-3.5 w-24 rounded" />
+              </div>
+              <div className="space-y-2 py-4">
+                <Skeleton className="h-5 w-1/2 rounded" />
+                <Skeleton className="h-4 w-2/3 rounded" />
+                <Skeleton className="h-3.5 w-32 rounded" />
+              </div>
             </div>
           </div>
         </div>

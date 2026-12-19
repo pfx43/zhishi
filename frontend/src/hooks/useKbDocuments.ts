@@ -30,12 +30,16 @@ function pickDefaultCollectionId(
   return defaultCol?.id ?? ""
 }
 
+function kbDocsCacheKey(collectionId: string, zone: string | undefined, ungroupedOnly: boolean): string {
+  return `kb:docs:${collectionId || "none"}:${zone ?? "all"}:${ungroupedOnly ? "u" : "a"}`
+}
+
 export function useKbDocuments(options: UseKbDocumentsOptions = {}) {
   const { zoneFilter, preferDefault = true, preferZone, ungroupedOnly = false } = options
   const collectionsCacheKey = `kb:collections:${zoneFilter ?? "all"}`
   const cachedCols = getPageCache<KbCollection[]>(collectionsCacheKey)
   const initialCollectionId = cachedCols ? pickDefaultCollectionId(cachedCols, preferZone, preferDefault) : ""
-  const initialDocsKey = `kb:docs:${initialCollectionId || "none"}:${zoneFilter ?? preferZone ?? "all"}:${ungroupedOnly ? "u" : "a"}`
+  const initialDocsKey = kbDocsCacheKey(initialCollectionId, zoneFilter ?? preferZone, ungroupedOnly)
   const cachedInitialDocs = getPageCache<KnowledgeDoc[]>(initialDocsKey)
 
   const [collections, setCollections] = useState<KbCollection[]>(cachedCols ?? [])
@@ -48,7 +52,7 @@ export function useKbDocuments(options: UseKbDocumentsOptions = {}) {
 
   const loadDocuments = useCallback(
     async (collectionId: string, zone?: string, silent = false) => {
-      const docsCacheKey = `kb:docs:${collectionId || "none"}:${zone ?? "all"}:${ungroupedOnly ? "u" : "a"}`
+      const docsCacheKey = kbDocsCacheKey(collectionId, zone, ungroupedOnly)
       const cachedDocs = getPageCache<KnowledgeDoc[]>(docsCacheKey)
       if (cachedDocs && !silent) {
         setDocuments(cachedDocs)

@@ -10,14 +10,19 @@ interface SegmentedTabsProps {
   size?: "sm" | "md"
 }
 
-/** 分段切换（胶囊轨道 + 阻尼滑动纯白激活胶囊；jsdom 无布局尺寸时回退为激活按钮实底） */
+/** 分段切换（胶囊轨道 + GPU clip-path 阻尼滑动纯白激活胶囊；jsdom 无布局尺寸时回退为激活按钮实底） */
 export function SegmentedTabs({ tabs, value, onChange, className, size = "md" }: SegmentedTabsProps) {
   const containerRef = useRef<HTMLDivElement>(null)
   const buttonRefs = useRef(new Map<string, HTMLButtonElement | null>())
   const hasMeasuredRef = useRef(false)
-  const [indicator, setIndicator] = useState<{ left: number; width: number; ready: boolean; animated: boolean }>({
+  const [indicator, setIndicator] = useState<{
+    left: number
+    right: number
+    ready: boolean
+    animated: boolean
+  }>({
     left: 0,
-    width: 0,
+    right: 0,
     ready: false,
     animated: false,
   })
@@ -32,11 +37,13 @@ export function SegmentedTabs({ tabs, value, onChange, className, size = "md" }:
 
     const measure = (animated: boolean) => {
       const width = activeButton.offsetWidth
-      if (!width) return
+      const trackWidth = container.clientWidth
+      if (!width || !trackWidth) return
       const left = activeButton.offsetLeft
+      const right = Math.max(0, trackWidth - left - width)
       setIndicator((prev) => {
-        if (prev.ready && prev.left === left && prev.width === width) return prev
-        return { left, width, ready: true, animated }
+        if (prev.ready && prev.left === left && prev.right === right) return prev
+        return { left, right, ready: true, animated }
       })
       hasMeasuredRef.current = true
     }
@@ -63,12 +70,11 @@ export function SegmentedTabs({ tabs, value, onChange, className, size = "md" }:
         <span
           aria-hidden="true"
           className={cn(
-            "pointer-events-none absolute top-1 bottom-1 left-0 rounded-full bg-surface shadow-sm",
+            "pointer-events-none absolute inset-y-1 inset-x-0 rounded-full bg-surface shadow-sm",
             indicator.animated && "segmented-tab-pill",
           )}
           style={{
-            width: `${indicator.width}px`,
-            transform: `translateX(${indicator.left}px)`,
+            clipPath: `inset(0px ${indicator.right}px 0px ${indicator.left}px round 9999px)`,
           }}
         />
       )}
