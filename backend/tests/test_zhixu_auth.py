@@ -512,6 +512,19 @@ def _unique_email() -> str:
     return f"u-{uuid.uuid4().hex[:10]}@example.com"
 
 
+def _account_db_counts(key: str) -> tuple[int, int]:
+    """返回账号库里的 (会话数, 云端凭据数)。"""
+    import sqlite3
+
+    con = sqlite3.connect(config.user_dir(key) / "zhishi.db")
+    try:
+        sessions = con.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0]
+        accounts = con.execute("SELECT COUNT(*) FROM zhixu_accounts").fetchone()[0]
+        return int(sessions), int(accounts)
+    finally:
+        con.close()
+
+
 def _ok_handler(request: httpx.Request) -> httpx.Response:
     if request.url.path == "/api/v1/auth/users/me":
         return httpx.Response(200, json={"id": 7})
@@ -571,14 +584,7 @@ def test_logout_then_relogin_works_and_clears_device_sessions(lazy_api, db, monk
 
     with Session(bind=default_engine()) as device_db:
         assert auth_service.resolve_session(device_db, stale_token) is None
-    import sqlite3
-
-    con = sqlite3.connect(config.user_dir(key) / "zhishi.db")
-    try:
-        assert con.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0] == 0
-        assert con.execute("SELECT COUNT(*) FROM zhixu_accounts").fetchone()[0] == 0
-    finally:
-        con.close()
+    assert _account_db_counts(key) == (0, 0)
 
     again = lazy_api.post(
         "/api/v1/auth/zhixu/login",
@@ -604,15 +610,7 @@ def test_logout_without_cookie_clears_stale_account_state(lazy_api, db, monkeypa
     out = lazy_api.post("/api/v1/auth/logout")
     assert out.status_code == 200, out.text
     assert current_user_key() is None
-
-    import sqlite3
-
-    con = sqlite3.connect(config.user_dir(key) / "zhishi.db")
-    try:
-        assert con.execute("SELECT COUNT(*) FROM auth_sessions").fetchone()[0] == 0
-        assert con.execute("SELECT COUNT(*) FROM zhixu_accounts").fetchone()[0] == 0
-    finally:
-        con.close()
+    assert _account_db_counts(key) == (0, 0)
 
     relogin = lazy_api.post(
         "/api/v1/auth/zhixu/login",
@@ -650,6 +648,56 @@ def test_zhixu_login_still_blocks_switching_with_active_session(lazy_api, db, mo
     assert "退出登录" in second.json()["detail"]
     assert current_user_key() == key_a
     assert called == []
+
+
+def test_zhixu_login_blocks_switching_over_active_local_session(lazy_api, db, monkeypatch):
+    """匿名库里有有效设备级本地会话时，切云端账号仍要先退出登录；退出后可重登。"""
+    auth_service.create_user(db, "啊噗a", "pw123456")
+    local_login = lazy_api.post(
+        "/api/v1/auth/login",
+        json={"username": "啊噗a", "password": "pw123456"},
+    )
+    assert local_login.status_code == 200, local_login.text
+
+    email = _unique_email()
+    called: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        called.append(str(request.url))
+        return _ok_handler(request)
+
+    _use_transport(monkeypatch, handler)
+    blocked = lazy_api.post(
+        "/api/v1/auth/zhixu/login",
+        json={"username": email, "password": "pw123456"},
+    )
+    assert blocked.status_code == 409
+    assert current_user_key() is None
+    assert called == []
+
+    out = lazy_api.post("/api/v1/auth/logout")
+    assert out.status_code == 200, out.text
+    allowed = lazy_api.post(
+        "/api/v1/auth/zhixu/login",
+        json={"username": email, "password": "pw123456"},
+    )
+    assert allowed.status_code == 200, allowed.text
+    assert current_user_key() == account_key_for_email(email)
+
+
+def test_logout_origin_without_host_is_rejected():
+    from starlette.requests import Request
+
+    def _req(headers: list[tuple[bytes, bytes]]) -> Request:
+        return Request({"type": "http", "method": "POST", "path": "/", "headers": headers})
+
+    assert auth_api._logout_origin_ok(_req([(b"origin", b"http://evil.test")])) is False
+    assert (
+        auth_api._logout_origin_ok(
+            _req([(b"origin", b"http://localhost:5173"), (b"host", b"localhost:5173")])
+        )
+        is True
+    )
 
 
 def test_logout_rejects_cross_site_request(lazy_api, db):  # noqa: ARG001 - 建表

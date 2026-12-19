@@ -140,13 +140,15 @@ def login(
 
 
 def _logout_origin_ok(request: Request) -> bool:
-    """公开的 logout 也要挡跨站强制登出：有 Origin/Host 时必须同源。"""
+    """公开的 logout 也要挡跨站强制登出：带 Origin 时必须与 Host 同源。"""
     if (request.headers.get("sec-fetch-site") or "").strip().lower() == "cross-site":
         return False
     origin = request.headers.get("origin")
-    host = request.headers.get("host")
-    if not origin or not host:
+    if not origin:
         return True
+    host = request.headers.get("host")
+    if not host:
+        return False
     from urllib.parse import urlparse
 
     try:
@@ -155,24 +157,21 @@ def _logout_origin_ok(request: Request) -> bool:
         return False
 
 
-def _delete_all_sessions(db: Session) -> int:
+def _delete_all_sessions(db: Session) -> None:
     from ..models import AuthSession
 
-    removed = db.query(AuthSession).delete(synchronize_session=False)
+    db.query(AuthSession).delete(synchronize_session=False)
     db.commit()
-    return int(removed or 0)
 
 
 def _clear_device_sessions() -> None:
     """清匿名设备库里的会话：设备级登录态，退出后不能再被旧 Cookie 复用。"""
     from ..core.database import current_engine, default_engine
-    from ..models import AuthSession
 
     if current_engine() is default_engine():
         return
     with Session(bind=default_engine()) as device_db:
-        device_db.query(AuthSession).delete(synchronize_session=False)
-        device_db.commit()
+        _delete_all_sessions(device_db)
 
 
 @router.post("/logout")
@@ -196,31 +195,41 @@ def logout(
         logger.warning("退出登录删除当前会话失败", exc_info=True)
         db.rollback()
 
-    # 2) 真正退出：删掉当前库所有会话、停 key 续期、清云端凭据并切回匿名库；
-    #    同时清匿名设备库会话，避免退出后旧 Cookie 仍能复用设备级登录态。
-    try:
-        from ..core.user_context import account_key_for_email
-        from ..services import zhixu_auth
-        from ..services.gateway_key_refresher import stop_refresher
+    # 2) 真正退出：各清理步骤相互独立，某一步失败不阻断后续清理与切回匿名库。
+    from ..core.database import switch_user
+    from ..core.user_context import account_key_for_email
+    from ..services import zhixu_auth
+    from ..services.gateway_key_refresher import stop_refresher
 
+    try:
         account = zhixu_auth.get_account(db)
-        if account is not None:
-            try:
-                stop_refresher(account_key_for_email(account.email))
-            except ValueError:
-                pass
+    except Exception:  # noqa: BLE001
+        logger.warning("退出登录读取云端账号失败", exc_info=True)
+        db.rollback()
+        account = None
+    if account is not None:
+        try:
+            stop_refresher(account_key_for_email(account.email))
+        except Exception:  # noqa: BLE001
+            logger.warning("退出登录停止网关 Key 续期失败", exc_info=True)
+    try:
         _delete_all_sessions(db)
+    except Exception:  # noqa: BLE001
+        logger.warning("退出登录清理当前库会话失败", exc_info=True)
+        db.rollback()
+    try:
         _clear_device_sessions()
+    except Exception:  # noqa: BLE001
+        logger.warning("退出登录清理匿名设备库会话失败", exc_info=True)
+    try:
         zhixu_auth.clear_account(db)
-    except Exception:  # noqa: BLE001 - 清凭据失败也不能把会话留下
+    except Exception:  # noqa: BLE001
         logger.warning("退出登录清理云端凭据失败", exc_info=True)
         db.rollback()
-        try:
-            from ..core.database import switch_user
-
-            switch_user(None)
-        except Exception:  # noqa: BLE001
-            logger.warning("退出登录切回匿名库失败", exc_info=True)
+    try:
+        switch_user(None)
+    except Exception:  # noqa: BLE001
+        logger.warning("退出登录切回匿名库失败", exc_info=True)
     _clear_session_cookie(response)
     return {"ok": True}
 
@@ -353,12 +362,16 @@ async def zhixu_login(
             if active_email:
                 blocked = active_email != target
             else:
-                key = current_user_key()
-                if key is not None:
+                current_key = current_user_key()
+                if current_key is not None:
                     try:
-                        blocked = account_key_for_email(target) != key
+                        blocked = account_key_for_email(target) != current_key
                     except ValueError:
                         blocked = True
+                else:
+                    # 匿名库里的设备级本地会话：登录其他账号前也要先退出
+                    local_name = (getattr(current_user, "username", "") or "").strip().lower()
+                    blocked = local_name != target
             if blocked:
                 raise HTTPException(
                     status_code=409,

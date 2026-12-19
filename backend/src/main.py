@@ -145,7 +145,7 @@ async def _cors_credentials_only_with_origin(request: Request, call_next):
         del response.headers["access-control-allow-credentials"]
     return response
 
-# 需要登录的白名单：这几个接口公开（首次初始化 / 登录 / 探活 / 清缓存）
+# 需要登录的白名单：这几个接口公开（首次初始化 / 登录 / 退出 / 探活 / 清缓存）
 _PUBLIC_API = {
     "/api/v1/auth/status",
     "/api/v1/auth/setup",
