@@ -92,6 +92,8 @@ function TutorMessageBody({
 
 export interface TutorPanelHandle {
   sendMessage: (text: string) => void
+  /** 预填输入框但不自动发送（用于划选文本问 Tina）。 */
+  prefill: (text: string) => void
 }
 
 interface TutorPanelProps {
@@ -263,6 +265,11 @@ export const TutorPanel = forwardRef<TutorPanelHandle, TutorPanelProps>(function
         return
       }
       void sendText(trimmed)
+    },
+    prefill: (text: string) => {
+      const trimmed = text.trim()
+      if (!trimmed) return
+      setInput((prev) => (prev.trim() ? `${prev.trim()}\n\n${trimmed}` : trimmed))
     },
   }), [loading, sendText])
 

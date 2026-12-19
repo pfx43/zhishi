@@ -27,7 +27,7 @@ function formatMeta(note: NoteItem): string {
   const words = (note.content_md || "").length
   if (words) parts.push(`${words} 字`)
   if (note.note_type === "report") parts.push("学习报告")
-  if (note.note_type === "tip") parts.push("tip")
+  if (note.note_type === "tip") parts.push("阅读摘录")
   if (note.note_type === "manual" && note.is_draft) parts.push("草稿")
   if (note.note_type === "manual" && note.folder) parts.push(note.folder)
   if (note.document_name) parts.push(`《${note.document_name}》`)
@@ -85,7 +85,7 @@ export function NoteDetailPage() {
         onClick={() => navigate(backTo)}
         className="rounded-sm text-small text-ink-soft focus-ring can-hover:hover:text-sea mb-6 transition-colors"
       >
-        ← 返回{isTip ? " tip" : "笔记"}
+        ← 返回{isTip ? "阅读摘录" : "笔记"}
       </button>
 
       {loading ? (
@@ -145,7 +145,7 @@ export function NoteDetailPage() {
               </span>
             ) : isTip ? (
               <span className="inline-flex items-center h-6 px-2 rounded-full bg-sea-subtle text-sea text-[11px] font-medium shrink-0">
-                tip
+                阅读摘录
               </span>
             ) : null}
           </div>
@@ -160,7 +160,11 @@ export function NoteDetailPage() {
             </div>
           ) : null}
           {isTip ? (
-            <div className="my-2 mb-5 px-4 py-3 border-l-[3px] border-sea bg-sea-subtle/60 rounded-r-xl [&_img]:max-h-64 [&_img]:rounded-md">
+            <div
+              data-tip-doc={note.document_id ?? ""}
+              data-tip-doc-name={note.document_name || note.title || undefined}
+              className="my-2 mb-5 px-4 py-3 border-l-[3px] border-sea bg-sea-subtle/60 rounded-r-xl [&_img]:max-h-64 [&_img]:rounded-md"
+            >
               <MarkdownWithMath
                 proseClass="prose prose-sm max-w-none text-ink leading-relaxed"
                 imageBaseUrl={note.document_id ? documentImageBase(note.document_id) : undefined}
@@ -169,7 +173,12 @@ export function NoteDetailPage() {
               </MarkdownWithMath>
             </div>
           ) : (
-            <NoteContent content={note.content_md || ""} />
+            <div
+              data-tip-doc={note.document_id ?? ""}
+              data-tip-doc-name={note.document_name || note.title || undefined}
+            >
+              <NoteContent content={note.content_md || ""} />
+            </div>
           )}
           {isTip && note.document_id ? (
             <p className="text-caption text-ink-disabled mt-6">

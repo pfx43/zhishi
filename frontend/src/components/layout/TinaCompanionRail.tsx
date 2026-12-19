@@ -90,11 +90,15 @@ function TinaRailBody({
     }
   }, [historyOpen])
 
-  // 接收外部页面带入的问题（例如今日页居中输入框）并立即发送
+  // 接收外部页面带入的问题（默认立即发送；autoSend=false 时仅预填输入框）
   useEffect(() => {
     if (!tinaPendingPrompt || conversationLocked) return
     const prompt = consumeTinaPrompt()
     if (prompt) {
+      if (prompt.autoSend === false) {
+        setInput((prev) => (prev.trim() ? `${prev.trim()}\n\n${prompt.prompt}` : prompt.prompt))
+        return
+      }
       const sendOptions = {
         displayText: prompt.displayText,
         pluginContext: prompt.pluginContext ?? routePluginContext,
@@ -106,7 +110,7 @@ function TinaRailBody({
         void send(prompt.prompt, [])
       }
     }
-  }, [tinaPendingPrompt, conversationLocked, consumeTinaPrompt, routePluginContext, send])
+  }, [tinaPendingPrompt, conversationLocked, consumeTinaPrompt, routePluginContext, send, setInput])
 
   // 移动端右下角圆形相机岛首次点击也能立即调起相机（Android 壳走系统相机，平板浏览器走内置取景窗）
   useEffect(() => {

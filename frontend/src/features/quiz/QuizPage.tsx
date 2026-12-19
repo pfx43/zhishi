@@ -49,6 +49,7 @@ import {
 import { StatCard } from "@/components/ui/stat-card"
 import { questionsApi, quizApi } from "@/lib/api"
 import { getBlankRedoPref, setBlankRedoPref } from "@/lib/blankRedo"
+import { registerExcerptAskHandler } from "@/lib/excerptAskTina"
 import { notifyCompletedTasks } from "@/lib/taskNotify"
 import { cn } from "@/lib/utils"
 import { useKbDocuments } from "@/hooks/useKbDocuments"
@@ -405,6 +406,18 @@ export function QuizPage() {
   }
 
   const currentQuestion = session?.questions[currentIndex]
+
+  useEffect(() => {
+    if (phase !== "quiz" || !session || !currentQuestion) return
+    if (embedded || (session.mode || "instant") === "deferred") return
+    return registerExcerptAskHandler(({ prompt }) => {
+      setMobilePane("tutor")
+      if (blankRedo && !lastResult) {
+        setRevealedIds((prev) => ({ ...prev, [currentQuestion.question_id]: true }))
+      }
+      tutorPanelRef.current?.prefill(prompt)
+    })
+  }, [phase, session, currentQuestion, embedded, blankRedo, lastResult])
 
   // 嵌入 Tina 工作台时：把当前题目交给左侧 Tina，旧「辅导」面板已隐藏
   useEffect(() => {
@@ -1113,8 +1126,6 @@ export function QuizPage() {
               ? "md:grid-cols-1"
               : aiRailSide === "left" ? "md:grid-cols-[var(--rail-w)_minmax(0,1fr)]" : "md:grid-cols-[minmax(0,1fr)_var(--rail-w)]",
           )}
-          data-tip-doc={selectedDocumentId || undefined}
-          data-tip-doc-name={selectedDocument?.name || undefined}
           onTouchStart={handleTouchStart}
           onTouchEnd={handleTouchEnd}
         >
@@ -1230,7 +1241,11 @@ export function QuizPage() {
             {/* 材料题也逐题作答：材料作为上下文挂在题目上方（可折叠），不再整组一次提交 */}
             <>
             {/* 题干滚动区：只滚动题目/反馈内容 */}
-            <div className="flex-1 min-h-0 overflow-y-auto p-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            <div
+              className="flex-1 min-h-0 overflow-y-auto p-6 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              data-tip-doc={session?.document_id ?? selectedDocumentId ?? ""}
+              data-tip-doc-name={selectedDocument?.name || session.title || undefined}
+            >
               {currentQuestion.material?.content ? (
                 <details
                   key={currentQuestion.material_id || currentQuestion.question_id}

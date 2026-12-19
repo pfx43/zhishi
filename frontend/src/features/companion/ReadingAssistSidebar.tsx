@@ -23,6 +23,8 @@ interface ReadingAssistSidebarProps {
   onSaveTip?: (content: string, title?: string) => void
   onJumpToPage?: (page: number) => void
   tipRefreshKey?: number
+  /** 外部预填到 Tina 输入框（不自动发送） */
+  draftPrompt?: { id: number; text: string } | null
 }
 
 export function ReadingAssistSidebar({
@@ -37,10 +39,12 @@ export function ReadingAssistSidebar({
   onSaveTip,
   onJumpToPage,
   tipRefreshKey = 0,
+  draftPrompt = null,
 }: ReadingAssistSidebarProps) {
   const navigate = useNavigate()
   const [messages, setMessages] = useState<CompanionMessage[]>([])
   const [input, setInput] = useState("")
+  const lastDraftIdRef = useRef<number | null>(null)
   const [loading, setLoading] = useState(false)
   const [streamingId, setStreamingId] = useState<string | null>(null)
   const [historyLoaded, setHistoryLoaded] = useState(false)
@@ -121,6 +125,14 @@ export function ReadingAssistSidebar({
       cancelled = true
     }
   }, [docId, open, tab, tipRefreshKey])
+
+  useEffect(() => {
+    if (!draftPrompt || draftPrompt.id === lastDraftIdRef.current) return
+    lastDraftIdRef.current = draftPrompt.id
+    const trimmed = draftPrompt.text.trim()
+    if (!trimmed) return
+    setInput((prev) => (prev.trim() ? `${prev.trim()}\n\n${trimmed}` : trimmed))
+  }, [draftPrompt])
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" })

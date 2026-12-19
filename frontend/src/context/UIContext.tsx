@@ -9,6 +9,8 @@ export type TinaPromptOptions = {
   displayText?: string
   pluginContext?: PluginChatContext
   skill?: ChatSkillSelection
+  /** 默认 true（立即发送）；设为 false 时仅预填输入框，由用户补充后发送。 */
+  autoSend?: boolean
 }
 
 export type TinaPromptRequest = TinaPromptOptions & { prompt: string }

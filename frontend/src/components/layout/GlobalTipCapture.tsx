@@ -1,6 +1,6 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react"
 import { useLocation } from "react-router-dom"
-import { BookPlus, StickyNote } from "lucide-react"
+import { Pencil, Sparkles, StickyNote } from "lucide-react"
 import {
   Dialog,
   DialogContent,
@@ -17,17 +17,61 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select"
+import { useUI } from "@/context/UIContext"
+import { hasDedicatedAiStream } from "@/data/nav"
 import { documentImageUrl, kbApi, notesApi } from "@/lib/api"
-import { lookupDict } from "@/lib/englishDict"
-import { addWordToDeck } from "@/lib/englishWordbook"
+import {
+  dispatchExcerptAsk,
+  formatExcerptAskPrompt,
+  hasExcerptAskHandler,
+  notifyTipSaved,
+} from "@/lib/excerptAskTina"
 import { cn } from "@/lib/utils"
 import { toast } from "sonner"
 
 const MIN_LEN = 2
-const IGNORE = "input, textarea, select, [contenteditable='true'], #app-sidebar, [data-no-tip]"
-const SKIP_SANITIZE_SELECTOR = "[data-no-tip], button, svg, input, textarea, select, nav, header, footer"
-const REGION_SELECTOR = "main, aside, [role='dialog']"
+const SURFACE_SELECTOR = "[data-tip-doc]"
+const IGNORE = "input, textarea, select, [contenteditable='true'], #app-sidebar, [data-no-tip], [data-tip-toolbar]"
+const SKIP_SANITIZE_SELECTOR = "[data-no-tip], [data-tip-toolbar], button, svg, input, textarea, select, nav, header, footer"
 const NO_DOC_VALUE = "__none__"
+
+const BAR_GAP = 8
+const EDGE_GAP = 12
+const FALLBACK_BAR_HEIGHT = 38
+const FALLBACK_BAR_WIDTH = 196
+const EXIT_DURATION_MS = 130
+const MOUSE_SETTLE_MS = 80
+const TOUCH_SETTLE_MS = 360
+const IMG_LEAVE_GRACE_MS = 120
+
+const IGNORED_KEYUP_KEYS = new Set(["Escape", "Shift", "Control", "Alt", "Meta", "CapsLock", "Tab"])
+
+type Modality = "mouse" | "touch"
+type Placement = "above" | "below"
+
+interface SelectionAnchor {
+  html: string
+  text: string
+  x: number
+  y: number
+  placement: Placement
+  modality: Modality
+  docId: string
+  docName: string | null
+  pageNumber: number | null
+  canAskTina: boolean
+}
+
+interface HoverImageAnchor {
+  el: HTMLImageElement
+  html: string
+  src: string
+  docId: string
+  docName: string | null
+  pageNumber: number | null
+  x: number
+  y: number
+}
 
 const BLOCK_TAGS = new Set([
   "P",
@@ -47,6 +91,7 @@ const BLOCK_TAGS = new Set([
   "UL",
   "OL",
 ])
+
 const KEEP_TAGS = new Set([
   "P",
   "DIV",
@@ -201,6 +246,77 @@ function countVisibleChars(markdown: string): number {
   return markdown.replace(/!\[[^\]]*\]\([^)]+\)/g, "").replace(/\s+/g, "").length
 }
 
+function getLineRects(range: Range): DOMRect[] {
+  const raw = typeof range.getClientRects === "function" ? Array.from(range.getClientRects()) : []
+  const valid = raw.filter((r) => r.width > 0 || r.height > 0)
+  if (valid.length > 0) return valid
+  const fallback = range.getBoundingClientRect()
+  if (fallback && (fallback.width > 0 || fallback.height > 0)) return [fallback]
+  return []
+}
+
+function isRectVisibleInScrollAncestors(rect: DOMRect, node: Node | null): boolean {
+  if (
+    rect.bottom <= 0 ||
+    rect.top >= window.innerHeight ||
+    rect.right <= 0 ||
+    rect.left >= window.innerWidth
+  ) {
+    return false
+  }
+  let cur = node instanceof Element ? node : node?.parentElement ?? null
+  while (cur && cur !== document.body && cur !== document.documentElement) {
+    const style = window.getComputedStyle(cur)
+    const clipsY = /auto|scroll|clip|hidden/.test(style.overflowY)
+    const clipsX = /auto|scroll|clip|hidden/.test(style.overflowX)
+    if (clipsY || clipsX) {
+      const box = cur.getBoundingClientRect()
+      if (clipsY && (rect.bottom <= box.top || rect.top >= box.bottom)) return false
+      if (clipsX && (rect.right <= box.left || rect.left >= box.right)) return false
+    }
+    cur = cur.parentElement
+  }
+  return true
+}
+
+function computeBarPosition(
+  rects: DOMRect[],
+  modality: Modality,
+  barWidth: number,
+  barHeight: number,
+): { x: number; y: number; placement: Placement } {
+  let topRect = rects[0]
+  let bottomRect = rects[0]
+  for (const r of rects) {
+    if (r.top < topRect.top) topRect = r
+    if (r.bottom > bottomRect.bottom) bottomRect = r
+  }
+  const halfW = barWidth / 2
+  const minX = Math.min(halfW + EDGE_GAP, window.innerWidth / 2)
+  const maxX = Math.max(window.innerWidth - halfW - EDGE_GAP, window.innerWidth / 2)
+
+  let placement: Placement
+  if (modality === "touch") {
+    const fitsBelow = bottomRect.bottom + BAR_GAP + barHeight <= window.innerHeight - EDGE_GAP
+    const fitsAbove = topRect.top - BAR_GAP - barHeight >= EDGE_GAP
+    placement = !fitsBelow && fitsAbove ? "above" : "below"
+  } else {
+    const fitsAbove = topRect.top - BAR_GAP - barHeight >= EDGE_GAP
+    placement = fitsAbove ? "above" : "below"
+  }
+
+  const anchorRect = placement === "above" ? topRect : bottomRect
+  const rawX = anchorRect.left + anchorRect.width / 2
+  const x = Math.min(Math.max(rawX, minX), maxX)
+  const rawY = placement === "above" ? topRect.top - BAR_GAP : bottomRect.bottom + BAR_GAP
+  const y =
+    placement === "above"
+      ? Math.max(rawY, EDGE_GAP + barHeight)
+      : Math.min(rawY, Math.max(EDGE_GAP, window.innerHeight - EDGE_GAP - barHeight))
+
+  return { x, y, placement }
+}
+
 /** 不受父组件 tag/资料列表更新影响，避免 React 把 contentEditable 清空。 */
 const TipExcerptEditor = memo(function TipExcerptEditor({
   initialHtml,
@@ -237,10 +353,22 @@ const TipExcerptEditor = memo(function TipExcerptEditor({
 
 export function GlobalTipCapture() {
   const location = useLocation()
+  const { openTinaWithPrompt } = useUI()
   const editorRef = useRef<HTMLDivElement>(null)
+  const barRef = useRef<HTMLDivElement>(null)
   const pendingHtmlRef = useRef("")
-  const [anchor, setAnchor] = useState<{ html: string; text: string; x: number; y: number; word?: string } | null>(null)
+  const lastModalityRef = useRef<Modality>("mouse")
+  const savingQuickRef = useRef(false)
+  const exitTimerRef = useRef<number | null>(null)
+  const imgHideTimerRef = useRef<number | null>(null)
+  const hoverImgElRef = useRef<HTMLImageElement | null>(null)
+
+  const [anchor, setAnchor] = useState<SelectionAnchor | null>(null)
+  const [renderedAnchor, setRenderedAnchor] = useState<SelectionAnchor | null>(null)
+  const [barState, setBarState] = useState<"open" | "closed">("closed")
+  const [hoverImg, setHoverImg] = useState<HoverImageAnchor | null>(null)
   const [open, setOpen] = useState(false)
+  const [quickSaving, setQuickSaving] = useState(false)
   const [mobile, setMobile] = useState(() =>
     typeof window !== "undefined" ? window.matchMedia("(max-width: 767px)").matches : false,
   )
@@ -264,6 +392,40 @@ export function GlobalTipCapture() {
     return () => mq.removeEventListener("change", update)
   }, [])
 
+  // 控制浮条进退场（退场 130ms 短于进场 180ms）
+  useEffect(() => {
+    if (exitTimerRef.current != null) {
+      window.clearTimeout(exitTimerRef.current)
+      exitTimerRef.current = null
+    }
+    if (anchor && !open) {
+      setRenderedAnchor(anchor)
+      setBarState("open")
+      return
+    }
+    if (renderedAnchor) {
+      setBarState("closed")
+      exitTimerRef.current = window.setTimeout(() => {
+        exitTimerRef.current = null
+        setRenderedAnchor(null)
+      }, EXIT_DURATION_MS)
+    }
+    return () => {
+      if (exitTimerRef.current != null) {
+        window.clearTimeout(exitTimerRef.current)
+        exitTimerRef.current = null
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [anchor, open])
+
+  // 路由切换时立刻收起浮条和图片悬停按钮
+  useEffect(() => {
+    setAnchor(null)
+    setHoverImg(null)
+    hoverImgElRef.current = null
+  }, [location.pathname])
+
   const resetForm = () => {
     setTitle("")
     setDraftHtml("")
@@ -275,24 +437,103 @@ export function GlobalTipCapture() {
     if (editorRef.current) editorRef.current.innerHTML = ""
   }
 
-  const openEditor = (html: string, text: string, page: number | null = pageNumber) => {
+  const openEditor = useCallback((
+    html: string,
+    text: string,
+    nextDocId: string,
+    nextPage: number | null,
+  ) => {
     const next = html.trim() || plainToHtml(text)
     const md = htmlToTipMarkdown(next)
     pendingHtmlRef.current = next
+    setDocId(nextDocId)
+    setPageNumber(nextPage)
     setDraftHtml(next)
     setCharCount(countVisibleChars(md))
     setCanSave(Boolean(md))
-    setTitle(buildDefaultTitle(text, next, page))
+    setTitle(buildDefaultTitle(text, next, nextPage))
     setOpen(true)
     setAnchor(null)
-  }
+    setHoverImg(null)
+    hoverImgElRef.current = null
+  }, [])
+
+  const quickSaveExcerpt = useCallback(async (params: {
+    html: string
+    text: string
+    docId: string
+    pageNumber: number | null
+    isImage?: boolean
+  }) => {
+    if (savingQuickRef.current) return
+    const nextHtml = params.html.trim() || plainToHtml(params.text)
+    const body = htmlToTipMarkdown(nextHtml)
+    if (!body) return
+    savingQuickRef.current = true
+    setQuickSaving(true)
+    try {
+      const saved = await notesApi.saveTip({
+        document_id: params.docId || null,
+        page_number: params.pageNumber,
+        title: buildDefaultTitle(params.text, nextHtml, params.pageNumber),
+        content: body,
+        tags: [],
+      })
+      notifyTipSaved(saved?.document_id ?? (params.docId || null))
+      setAnchor(null)
+      setHoverImg(null)
+      hoverImgElRef.current = null
+      window.getSelection()?.removeAllRanges()
+      toast.success(params.isImage ? "已保存图片摘录" : "已保存阅读摘录", {
+        action: saved?.id
+          ? {
+              label: "撤销",
+              onClick: () => {
+                void notesApi
+                  .remove(saved.id)
+                  .then(() => {
+                    notifyTipSaved(saved.document_id ?? (params.docId || null))
+                    toast.success("已撤销这次摘录")
+                  })
+                  .catch(() => {
+                    toast.error("撤销没成功，可以在「笔记 → 阅读摘录」里删除")
+                  })
+              },
+            }
+          : undefined,
+      })
+    } catch {
+      toast.error("这段摘录暂时没存上，再试一次")
+    } finally {
+      savingQuickRef.current = false
+      setQuickSaving(false)
+    }
+  }, [])
+
+  const handleAskTina = useCallback((target: SelectionAnchor) => {
+    const prompt = formatExcerptAskPrompt({
+      text: target.text,
+      docName: target.docName,
+      pageNumber: target.pageNumber,
+    })
+    const handled = dispatchExcerptAsk({
+      text: target.text,
+      docId: target.docId || null,
+      docName: target.docName,
+      pageNumber: target.pageNumber,
+      prompt,
+    })
+    if (!handled) {
+      if (hasDedicatedAiStream(location.pathname)) return
+      openTinaWithPrompt(prompt, { autoSend: false })
+    }
+    setAnchor(null)
+    window.getSelection()?.removeAllRanges()
+  }, [location.pathname, openTinaWithPrompt])
 
   useEffect(() => {
     let showTimer: number | null = null
-
-    const hide = () => {
-      if (!open) setAnchor(null)
-    }
+    let scrollRaf: number | null = null
 
     const clearShowTimer = () => {
       if (showTimer != null) {
@@ -301,7 +542,24 @@ export function GlobalTipCapture() {
       }
     }
 
-    const maybeShow = () => {
+    const clearImgHideTimer = () => {
+      if (imgHideTimerRef.current != null) {
+        window.clearTimeout(imgHideTimerRef.current)
+        imgHideTimerRef.current = null
+      }
+    }
+
+    const hide = () => {
+      if (!open) setAnchor(null)
+    }
+
+    const hideHoverImg = () => {
+      clearImgHideTimer()
+      hoverImgElRef.current = null
+      setHoverImg(null)
+    }
+
+    const evaluateSelection = (modality: Modality) => {
       if (open) return
       const sel = window.getSelection()
       if (!sel || sel.isCollapsed || !sel.rangeCount) {
@@ -310,14 +568,14 @@ export function GlobalTipCapture() {
       }
       const anchorEl = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement
       const focusEl = sel.focusNode instanceof Element ? sel.focusNode : sel.focusNode?.parentElement
-      if (!anchorEl || anchorEl.closest(IGNORE) || focusEl?.closest(IGNORE)) {
+      if (!anchorEl || !focusEl || anchorEl.closest(IGNORE) || focusEl.closest(IGNORE)) {
         hide()
         return
       }
-      // 防止跨主画布与侧边栏拖拽把界面标题/图例杂讯一起抓入摘录
-      const anchorRegion = anchorEl.closest(REGION_SELECTOR)
-      const focusRegion = focusEl?.closest(REGION_SELECTOR)
-      if (anchorRegion && focusRegion && anchorRegion !== focusRegion) {
+      // 严格白名单：起止点必须位于同一个学习正文容器内
+      const anchorSurface = anchorEl.closest(SURFACE_SELECTOR)
+      const focusSurface = focusEl.closest(SURFACE_SELECTOR)
+      if (!anchorSurface || !focusSurface || anchorSurface !== focusSurface) {
         hide()
         return
       }
@@ -330,100 +588,232 @@ export function GlobalTipCapture() {
         hide()
         return
       }
-      const rect = range.getBoundingClientRect()
-      if (!rect || (rect.width === 0 && rect.height === 0)) {
+      const rects = getLineRects(range)
+      if (rects.length === 0) {
         hide()
         return
       }
-      const pageRaw = closestAttr(sel.anchorNode, "[data-page]", "data-page") ?? closestAttr(sel.focusNode, "[data-page]", "data-page")
-      const fromDom = closestAttr(sel.anchorNode, "[data-tip-doc]", "data-tip-doc") ?? closestAttr(sel.focusNode, "[data-tip-doc]", "data-tip-doc")
-      setPageNumber(pageRaw && Number.isFinite(Number(pageRaw)) ? Number(pageRaw) : null)
-      setDocId(fromDom || inferDocId(location.pathname, location.search) || "")
+      const unionRect = range.getBoundingClientRect()
+      if (unionRect && !isRectVisibleInScrollAncestors(unionRect, anchorSurface)) {
+        hide()
+        return
+      }
+      const pageRaw =
+        closestAttr(sel.anchorNode, "[data-page]", "data-page") ??
+        closestAttr(sel.focusNode, "[data-page]", "data-page")
+      const nextPage = pageRaw && Number.isFinite(Number(pageRaw)) ? Number(pageRaw) : null
+      const attrDocId = anchorSurface.getAttribute("data-tip-doc")
+      const nextDocId = attrDocId != null ? attrDocId : (inferDocId(location.pathname, location.search) || "")
+      const nextDocName = anchorSurface.getAttribute("data-tip-doc-name") || null
+      const barWidth = barRef.current?.offsetWidth || FALLBACK_BAR_WIDTH
+      const barHeight = barRef.current?.offsetHeight || FALLBACK_BAR_HEIGHT
+      const pos = computeBarPosition(rects, modality, barWidth, barHeight)
+      const canAskTina = hasExcerptAskHandler() || !hasDedicatedAiStream(location.pathname)
+
+      setDocId(nextDocId)
+      setPageNumber(nextPage)
       setAnchor({
         html,
         text: sanitizedText || text,
-        x: Math.min(Math.max(rect.left + rect.width / 2, 80), window.innerWidth - 80),
-        y: Math.min(Math.max(rect.bottom + 8, 8), window.innerHeight - 56),
+        x: pos.x,
+        y: pos.y,
+        placement: pos.placement,
+        modality,
+        docId: nextDocId,
+        docName: nextDocName,
+        pageNumber: nextPage,
+        canAskTina,
       })
     }
 
-    const scheduleShow = (delayMs: number) => {
+    const scheduleShow = (delayMs: number, modality: Modality) => {
       clearShowTimer()
       showTimer = window.setTimeout(() => {
         showTimer = null
-        maybeShow()
+        evaluateSelection(modality)
       }, delayMs)
+    }
+
+    const onPointerDown = (e: PointerEvent) => {
+      lastModalityRef.current = e.pointerType === "touch" || e.pointerType === "pen" ? "touch" : "mouse"
+      const target = e.target as HTMLElement | null
+      if (target?.closest("[data-tip-toolbar]")) return
+      hideHoverImg()
+      window.setTimeout(() => {
+        const sel = window.getSelection()
+        if (!sel || sel.isCollapsed || !sel.toString().trim()) hide()
+      }, 0)
+    }
+
+    const onMouseUp = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null
+      if (target?.closest("[data-tip-toolbar]")) return
+      if (lastModalityRef.current === "touch") return
+      scheduleShow(MOUSE_SETTLE_MS, "mouse")
+    }
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (e.pointerType !== "touch" && e.pointerType !== "pen") return
+      lastModalityRef.current = "touch"
+      const target = e.target as HTMLElement | null
+      if (target?.closest("[data-tip-toolbar]")) return
+      // Android/iPadOS：松手后系统选区句柄才落定
+      scheduleShow(TOUCH_SETTLE_MS, "touch")
+    }
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        clearShowTimer()
+        hide()
+        hideHoverImg()
+        return
+      }
+      if (IGNORED_KEYUP_KEYS.has(e.key)) return
+      const target = e.target as HTMLElement | null
+      if (target?.closest(IGNORE)) return
+      scheduleShow(MOUSE_SETTLE_MS, "mouse")
     }
 
     const onSelectionChange = () => {
       if (open) return
       const sel = window.getSelection()
       if (!sel || sel.isCollapsed || !sel.rangeCount) {
-        scheduleShow(120)
+        clearShowTimer()
+        hide()
         return
       }
-      scheduleShow(320)
-    }
-
-    const onPointerUp = (e: PointerEvent) => {
-      if (e.pointerType === "touch" || e.pointerType === "pen") {
-        scheduleShow(360)
+      // 桌面鼠标拖拽期间不触发重算，彻底消除闪烁；仅触控端依赖 selectionchange 跟踪句柄微调
+      if (lastModalityRef.current === "touch") {
+        scheduleShow(TOUCH_SETTLE_MS, "touch")
       }
     }
 
-    const onPointerDown = (e: PointerEvent) => {
-      const t = e.target as HTMLElement | null
-      if (t?.closest("[data-tip-fab], [data-tip-dialog]")) return
-      const img = t?.closest?.("img") as HTMLImageElement | null
-      if (img?.closest("[data-tip-doc]") && !img.closest(IGNORE)) {
-        if (e.pointerType === "mouse") e.preventDefault()
+    const onPointerOver = (e: PointerEvent) => {
+      if (open || e.pointerType !== "mouse") return
+      const target = e.target as HTMLElement | null
+      if (!target) return
+      if (target.closest("[data-tip-img-bar]")) {
+        clearImgHideTimer()
         return
       }
-      window.setTimeout(() => {
-        if (!window.getSelection()?.toString().trim()) hide()
-      }, 0)
-    }
-
-    const onImgClick = (e: MouseEvent) => {
-      if (open) return
-      const t = e.target as HTMLElement | null
-      const img = t?.closest?.("img") as HTMLImageElement | null
-      if (!img || !img.closest("[data-tip-doc]") || img.closest(IGNORE)) return
+      const img = target.closest("img") as HTMLImageElement | null
+      if (!img || img.closest(IGNORE)) return
+      const surface = img.closest(SURFACE_SELECTOR)
+      if (!surface) return
       const file = tipImageFileName(img.getAttribute("src") || img.currentSrc)
       if (!file) return
-      e.preventDefault()
-      e.stopPropagation()
-      clearShowTimer()
-      window.getSelection()?.removeAllRanges()
+      const rect = img.getBoundingClientRect()
+      if (rect.width < 48 || rect.height < 48) return
+      clearImgHideTimer()
+      const attrDocId = surface.getAttribute("data-tip-doc")
+      const nextDocId = attrDocId != null ? attrDocId : (inferDocId(location.pathname, location.search) || "")
+      const nextDocName = surface.getAttribute("data-tip-doc-name") || null
       const pageRaw = closestAttr(img, "[data-page]", "data-page")
-      const fromDom = closestAttr(img, "[data-tip-doc]", "data-tip-doc")
-      const page = pageRaw && Number.isFinite(Number(pageRaw)) ? Number(pageRaw) : null
-      const linked = fromDom || inferDocId(location.pathname, location.search) || ""
-      setPageNumber(page)
-      setDocId(linked)
-      const src = linked ? documentImageUrl(linked, file) : img.currentSrc || img.src
-      openEditor(`<p><img src="${escapeHtml(src)}" alt=""></p>`, "", page)
+      const nextPage = pageRaw && Number.isFinite(Number(pageRaw)) ? Number(pageRaw) : null
+      const src = nextDocId ? documentImageUrl(nextDocId, file) : (img.currentSrc || img.src)
+      hoverImgElRef.current = img
+      setHoverImg({
+        el: img,
+        html: `<p><img src="${escapeHtml(src)}" alt=""></p>`,
+        src,
+        docId: nextDocId,
+        docName: nextDocName,
+        pageNumber: nextPage,
+        x: Math.min(Math.max(rect.right - 8, 80), window.innerWidth - 12),
+        y: Math.min(Math.max(rect.top + 8, 12), window.innerHeight - 44),
+      })
     }
 
-    const onMouseUp = () => scheduleShow(0)
-    const onKeyUp = () => scheduleShow(0)
+    const onPointerOut = (e: PointerEvent) => {
+      if (e.pointerType !== "mouse") return
+      const target = e.target as HTMLElement | null
+      const related = e.relatedTarget as HTMLElement | null
+      if (!target?.closest("img, [data-tip-img-bar]")) return
+      if (related?.closest("[data-tip-img-bar]") || (related && related === hoverImgElRef.current)) return
+      clearImgHideTimer()
+      imgHideTimerRef.current = window.setTimeout(() => {
+        imgHideTimerRef.current = null
+        hoverImgElRef.current = null
+        setHoverImg(null)
+      }, IMG_LEAVE_GRACE_MS)
+    }
 
-    document.addEventListener("mouseup", onMouseUp)
-    document.addEventListener("keyup", onKeyUp)
-    document.addEventListener("pointerup", onPointerUp)
-    document.addEventListener("selectionchange", onSelectionChange)
+    const updateOnScrollOrResize = () => {
+      if (lastModalityRef.current === "touch") {
+        hide()
+        hideHoverImg()
+        return
+      }
+      if (scrollRaf != null) return
+      scrollRaf = window.requestAnimationFrame(() => {
+        scrollRaf = null
+        if (!open) {
+          const sel = window.getSelection()
+          if (sel && !sel.isCollapsed && sel.rangeCount) {
+            setAnchor((prev) => {
+              if (!prev) return prev
+              const anchorEl = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement
+              const surface = anchorEl?.closest(SURFACE_SELECTOR)
+              if (!surface) return null
+              const range = sel.getRangeAt(0)
+              const rects = getLineRects(range)
+              const unionRect = range.getBoundingClientRect()
+              if (rects.length === 0 || (unionRect && !isRectVisibleInScrollAncestors(unionRect, surface))) {
+                return null
+              }
+              const barWidth = barRef.current?.offsetWidth || FALLBACK_BAR_WIDTH
+              const barHeight = barRef.current?.offsetHeight || FALLBACK_BAR_HEIGHT
+              const pos = computeBarPosition(rects, prev.modality, barWidth, barHeight)
+              return { ...prev, x: pos.x, y: pos.y, placement: pos.placement }
+            })
+          }
+        }
+        const img = hoverImgElRef.current
+        if (img) {
+          if (!img.isConnected) {
+            hideHoverImg()
+            return
+          }
+          const rect = img.getBoundingClientRect()
+          if (!isRectVisibleInScrollAncestors(rect, img.parentElement)) {
+            hideHoverImg()
+            return
+          }
+          setHoverImg((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  x: Math.min(Math.max(rect.right - 8, 80), window.innerWidth - 12),
+                  y: Math.min(Math.max(rect.top + 8, 12), window.innerHeight - 44),
+                }
+              : null,
+          )
+        }
+      })
+    }
+
     document.addEventListener("pointerdown", onPointerDown)
-    document.addEventListener("click", onImgClick, true)
-    document.addEventListener("scroll", hide, true)
+    document.addEventListener("mouseup", onMouseUp)
+    document.addEventListener("pointerup", onPointerUp)
+    document.addEventListener("keyup", onKeyUp)
+    document.addEventListener("selectionchange", onSelectionChange)
+    document.addEventListener("pointerover", onPointerOver)
+    document.addEventListener("pointerout", onPointerOut)
+    document.addEventListener("scroll", updateOnScrollOrResize, true)
+    window.addEventListener("resize", updateOnScrollOrResize)
     return () => {
       clearShowTimer()
-      document.removeEventListener("mouseup", onMouseUp)
-      document.removeEventListener("keyup", onKeyUp)
-      document.removeEventListener("pointerup", onPointerUp)
-      document.removeEventListener("selectionchange", onSelectionChange)
+      clearImgHideTimer()
+      if (scrollRaf != null) window.cancelAnimationFrame(scrollRaf)
       document.removeEventListener("pointerdown", onPointerDown)
-      document.removeEventListener("click", onImgClick, true)
-      document.removeEventListener("scroll", hide, true)
+      document.removeEventListener("mouseup", onMouseUp)
+      document.removeEventListener("pointerup", onPointerUp)
+      document.removeEventListener("keyup", onKeyUp)
+      document.removeEventListener("selectionchange", onSelectionChange)
+      document.removeEventListener("pointerover", onPointerOver)
+      document.removeEventListener("pointerout", onPointerOut)
+      document.removeEventListener("scroll", updateOnScrollOrResize, true)
+      window.removeEventListener("resize", updateOnScrollOrResize)
     }
   }, [open, location.pathname, location.search])
 
@@ -475,16 +865,36 @@ export function GlobalTipCapture() {
     if (!body || saving) return
     setSaving(true)
     try {
-      await notesApi.saveTip({
+      const saved = await notesApi.saveTip({
         document_id: docId || null,
         page_number: pageNumber,
         title:
           title.trim() ||
-          (pageNumber != null ? `第 ${pageNumber} 页摘录` : body.replace(/!\[[^\]]*\]\([^)]+\)/g, "").trim().slice(0, 24) || "图片摘录"),
+          (pageNumber != null
+            ? `第 ${pageNumber} 页摘录`
+            : body.replace(/!\[[^\]]*\]\([^)]+\)/g, "").trim().slice(0, 24) || "图片摘录"),
         content: body,
         tags: selectedTags,
       })
-      toast.success("已保存阅读摘录")
+      notifyTipSaved(saved?.document_id ?? (docId || null))
+      toast.success("已保存阅读摘录", {
+        action: saved?.id
+          ? {
+              label: "撤销",
+              onClick: () => {
+                void notesApi
+                  .remove(saved.id)
+                  .then(() => {
+                    notifyTipSaved(saved.document_id ?? (docId || null))
+                    toast.success("已撤销这次摘录")
+                  })
+                  .catch(() => {
+                    toast.error("撤销没成功，可以在「笔记 → 阅读摘录」里删除")
+                  })
+              },
+            }
+          : undefined,
+      })
       setOpen(false)
       setAnchor(null)
       resetForm()
@@ -494,29 +904,6 @@ export function GlobalTipCapture() {
     } finally {
       setSaving(false)
     }
-  }
-
-  const saveAnchorWord = async () => {
-    const word = anchor?.word?.trim()
-    if (!word) return
-    const entry = await lookupDict(word)
-    const meanings = (entry.meanings || []).filter(Boolean)
-    if (meanings.length === 0) {
-      toast.error("没有查到释义，暂不能加入词表")
-      return
-    }
-    const result = await addWordToDeck({
-      word,
-      phonetic: entry.phonetic,
-      meanings,
-    })
-    if (!result.ok) {
-      toast.error(result.error || "加入词表失败")
-      return
-    }
-    toast.success(`已加入「${result.deckTitle || "我的词表"}」`)
-    setAnchor(null)
-    window.getSelection()?.removeAllRanges()
   }
 
   const handleOpenChange = (v: boolean) => {
@@ -673,36 +1060,148 @@ export function GlobalTipCapture() {
     </div>
   )
 
+  const isTouchBar = renderedAnchor?.modality === "touch"
+
   return (
     <>
-      {anchor && !open && (
+      {renderedAnchor && (
         <div
-          className="fixed z-[70] flex items-center gap-1.5"
-          style={{ left: anchor.x, top: anchor.y, transform: "translateX(-50%)" }}
+          data-tip-toolbar
+          data-placement={renderedAnchor.placement}
+          data-modality={renderedAnchor.modality}
+          className={cn(
+            "fixed z-[70]",
+            barState === "closed" && "pointer-events-none",
+          )}
+          style={{
+            left: renderedAnchor.x,
+            top: renderedAnchor.y,
+            transform:
+              renderedAnchor.placement === "above"
+                ? "translate(-50%, -100%)"
+                : "translate(-50%, 0)",
+          }}
         >
-          <button
-            type="button"
+          <div
+            ref={barRef}
+            role="toolbar"
+            aria-label="选区操作"
+            data-state={barState}
             data-tip-fab
-            onPointerDown={(e) => e.preventDefault()}
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={() => openEditor(anchor.html, anchor.text)}
-            className="inline-flex min-h-9 min-w-9 touch-manipulation items-center gap-1.5 rounded-full bg-action px-3.5 text-caption font-medium text-action-foreground shadow-float transition-[transform,background-color,border-color,color] [transition-duration:var(--dur-micro)] ease-out-snappy can-hover:hover:bg-action-hover active:scale-95 max-lg:min-h-11 max-lg:min-w-11"
+            className={cn(
+              "inline-flex items-center gap-0.5 rounded-md border border-line bg-surface-elevated p-1 text-ink shadow-float",
+              renderedAnchor.placement === "above" ? "origin-bottom" : "origin-top",
+              "data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:[animation-duration:var(--dur-normal)] data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:[animation-duration:130ms] [animation-timing-function:var(--ease-out-snappy)] motion-reduce:![animation-duration:120ms] motion-reduce:[animation-timing-function:ease]",
+              "motion-safe:data-[state=open]:zoom-in-[0.96] motion-safe:data-[state=closed]:zoom-out-[0.96]",
+            )}
           >
-            <StickyNote className="h-3.5 w-3.5" strokeWidth={2} />
-            摘录
-          </button>
-          {anchor.word ? (
             <button
               type="button"
+              disabled={quickSaving}
               onPointerDown={(e) => e.preventDefault()}
               onMouseDown={(e) => e.preventDefault()}
-              onClick={() => void saveAnchorWord()}
-              className="inline-flex min-h-9 touch-manipulation items-center gap-1.5 rounded-full border border-sea/30 bg-paper px-3 text-caption font-medium text-sea shadow-float transition-[transform,background-color,border-color,color] [transition-duration:var(--dur-micro)] ease-out-snappy can-hover:hover:bg-sea-subtle active:scale-95 max-lg:min-h-11"
+              onClick={() =>
+                void quickSaveExcerpt({
+                  html: renderedAnchor.html,
+                  text: renderedAnchor.text,
+                  docId: renderedAnchor.docId,
+                  pageNumber: renderedAnchor.pageNumber,
+                })
+              }
+              className={cn(
+                "inline-flex touch-manipulation items-center gap-1.5 rounded-[7px] px-2.5 text-[12.5px] font-medium text-ink transition-[transform,background-color,color] [transition-duration:var(--dur-micro)] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-sea active:scale-[0.97] active:[transition-duration:var(--dur-press)] motion-reduce:active:scale-100 disabled:opacity-50",
+                isTouchBar ? "min-h-11 px-3.5" : "h-7",
+              )}
             >
-              <BookPlus className="h-3.5 w-3.5" strokeWidth={2} />
-              词表
+              <StickyNote className="h-3.5 w-3.5 shrink-0 text-sea" strokeWidth={2} />
+              <span>{quickSaving ? "保存中…" : "摘录"}</span>
             </button>
-          ) : null}
+
+            {renderedAnchor.canAskTina && (
+              <>
+                <span aria-hidden className="mx-0.5 h-4 w-px bg-line-light" />
+                <button
+                  type="button"
+                  onPointerDown={(e) => e.preventDefault()}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => handleAskTina(renderedAnchor)}
+                  className={cn(
+                    "inline-flex touch-manipulation items-center gap-1.5 rounded-[7px] px-2.5 text-[12.5px] font-medium text-ink-soft transition-[transform,background-color,color] [transition-duration:var(--dur-micro)] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-ink active:scale-[0.97] active:[transition-duration:var(--dur-press)] motion-reduce:active:scale-100",
+                    isTouchBar ? "min-h-11 px-3.5" : "h-7",
+                  )}
+                >
+                  <Sparkles className="h-3.5 w-3.5 shrink-0 text-sea" strokeWidth={2} />
+                  <span>问 Tina</span>
+                </button>
+              </>
+            )}
+
+            <span aria-hidden className="mx-0.5 h-4 w-px bg-line-light" />
+            <button
+              type="button"
+              aria-label="编辑后保存"
+              title="编辑标题、内容或标签"
+              onPointerDown={(e) => e.preventDefault()}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() =>
+                openEditor(
+                  renderedAnchor.html,
+                  renderedAnchor.text,
+                  renderedAnchor.docId,
+                  renderedAnchor.pageNumber,
+                )
+              }
+              className={cn(
+                "inline-flex touch-manipulation items-center justify-center rounded-[7px] text-ink-soft transition-[transform,background-color,color] [transition-duration:var(--dur-micro)] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-ink active:scale-[0.97] active:[transition-duration:var(--dur-press)] motion-reduce:active:scale-100",
+                isTouchBar ? "min-h-11 min-w-11" : "size-7",
+              )}
+            >
+              <Pencil className="h-3.5 w-3.5" strokeWidth={2} />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {hoverImg && !open && (
+        <div
+          data-tip-toolbar
+          data-tip-img-bar
+          className="fixed z-[70]"
+          style={{
+            left: hoverImg.x,
+            top: hoverImg.y,
+            transform: "translateX(-100%)",
+          }}
+        >
+          <div className="inline-flex items-center gap-0.5 rounded-md border border-line bg-surface-elevated p-0.5 text-ink shadow-float animate-in fade-in-0 [animation-duration:var(--dur-fast)] ease-out-snappy motion-reduce:![animation-duration:120ms]">
+            <button
+              type="button"
+              disabled={quickSaving}
+              onClick={() =>
+                void quickSaveExcerpt({
+                  html: hoverImg.html,
+                  text: "",
+                  docId: hoverImg.docId,
+                  pageNumber: hoverImg.pageNumber,
+                  isImage: true,
+                })
+              }
+              className="inline-flex h-7 items-center gap-1 rounded-[7px] px-2 text-[12px] font-medium text-ink transition-[transform,background-color,color] [transition-duration:var(--dur-micro)] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-sea active:scale-[0.97] disabled:opacity-50"
+            >
+              <StickyNote className="h-3.5 w-3.5 text-sea" strokeWidth={2} />
+              <span>摘录图片</span>
+            </button>
+            <span aria-hidden className="mx-0.5 h-3.5 w-px bg-line-light" />
+            <button
+              type="button"
+              aria-label="编辑图片摘录"
+              title="编辑标题或标签"
+              onClick={() => openEditor(hoverImg.html, "", hoverImg.docId, hoverImg.pageNumber)}
+              className="inline-flex size-7 items-center justify-center rounded-[7px] text-ink-soft transition-[transform,background-color,color] [transition-duration:var(--dur-micro)] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-ink active:scale-[0.97]"
+            >
+              <Pencil className="h-3 w-3" strokeWidth={2} />
+            </button>
+          </div>
         </div>
       )}
 
@@ -713,7 +1212,7 @@ export function GlobalTipCapture() {
           title="保存摘录"
           subtitle={activeDocName ? `来自《${activeDocName}》` : undefined}
         >
-          <div data-tip-dialog className="pb-2">
+          <div data-tip-toolbar className="pb-2">
             {formBody}
             <div className="mt-4 border-t border-line-light pt-3">{footer}</div>
           </div>
@@ -721,7 +1220,7 @@ export function GlobalTipCapture() {
       ) : (
         <Dialog open={open} onOpenChange={handleOpenChange}>
           <DialogContent
-            data-tip-dialog
+            data-tip-toolbar
             showCloseButton
             overlayClassName="z-[80]"
             onOpenAutoFocus={(e) => e.preventDefault()}

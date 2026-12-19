@@ -80,9 +80,9 @@ export function TipPanel({ docId, open, onOpenChange, onJumpToPage }: TipPanelPr
             </div>
           ) : tips.length === 0 ? (
             <div className="text-caption text-ink-disabled text-center py-10 leading-relaxed">
-              还没有笔记。
+              还没有阅读摘录。
               <br />
-              划选文字或让 AI 回答后「tip 到笔记」，
+              划选重点或把 Tina 的回复「存为阅读摘录」，
               <br />
               会保存到这里并同步到笔记页。
             </div>

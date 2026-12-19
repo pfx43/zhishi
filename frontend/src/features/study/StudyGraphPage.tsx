@@ -62,7 +62,7 @@ export function StudyGraphPage() {
 
   if (full) {
     return createPortal(
-      <div data-tip-doc={selectedDocId || undefined} className="fixed inset-0 z-[100] flex flex-col bg-paper p-2">
+      <div className="fixed inset-0 z-[100] flex flex-col bg-paper p-2">
         {graphCanvas}
       </div>,
       document.body,
@@ -71,7 +71,7 @@ export function StudyGraphPage() {
 
   return (
     <AppShell noPadding maxWidth={null}>
-      <div data-tip-doc={selectedDocId || undefined} className="flex h-full min-h-0 flex-col bg-surface">
+      <div className="flex h-full min-h-0 flex-col bg-surface">
         {graphCanvas}
       </div>
     </AppShell>

@@ -27,6 +27,7 @@ import { BRAND_CONFIG } from "@/lib/brand"
 import type { DocumentContentMeta, DocumentPage, DocumentPageDetail } from "@/types"
 import { ReadingAssistSidebar, type AssistTab } from "./ReadingAssistSidebar"
 import { ReadingDocumentPane, type ReadingViewMode } from "./ReadingDocumentPane"
+import { onTipSaved, registerExcerptAskHandler } from "@/lib/excerptAskTina"
 import { toast } from "sonner"
 
 function resolveNativeMode(meta: DocumentContentMeta | null): ReadingViewMode {
@@ -58,6 +59,7 @@ export function CompanionReadPage() {
   const [assistTab, setAssistTab] = useState<AssistTab>("ai")
   const [preferParsed, setPreferParsed] = useState(false)
   const [tipRefreshKey, setTipRefreshKey] = useState(0)
+  const [assistDraft, setAssistDraft] = useState<{ id: number; text: string } | null>(null)
   const [, setRevision] = useState(0)
   const markedPages = getMarkedPages(docId)
 
@@ -229,6 +231,21 @@ export function CompanionReadPage() {
     toast.success(next.includes(activePage) ? "已标记为重点页" : "已取消重点标记")
   }, [docId, activePage])
 
+  useEffect(() => {
+    const unregisterAsk = registerExcerptAskHandler(({ prompt }) => {
+      setAssistTab("ai")
+      setAssistOpen(true)
+      setAssistDraft({ id: Date.now(), text: prompt })
+    })
+    const unsubscribeSaved = onTipSaved((savedDocId) => {
+      if (!savedDocId || savedDocId === docId) setTipRefreshKey((k) => k + 1)
+    })
+    return () => {
+      unregisterAsk()
+      unsubscribeSaved()
+    }
+  }, [docId])
+
   const handleSaveTip = useCallback(
     async (content: string, title?: string) => {
       if (!docId) return
@@ -236,13 +253,13 @@ export function CompanionReadPage() {
         await notesApi.saveTip({
           document_id: docId,
           page_number: activePage,
-          title: title?.trim() || (activePage != null ? `第 ${activePage} 页摘录` : "摘录"),
+          title: title?.trim() || (activePage != null ? `第 ${activePage} 页摘录` : "阅读摘录"),
           content,
         })
-        toast.success(`已 tip 到《${docName}》`)
+        toast.success(`已摘录到《${docName}》`)
         setTipRefreshKey((k) => k + 1)
       } catch {
-        toast.error("保存笔记失败，请检查服务器连接")
+        toast.error("保存阅读摘录失败，请检查服务器连接")
       }
     },
     [docId, activePage, docName]
@@ -293,7 +310,7 @@ export function CompanionReadPage() {
       </div>
     ) : preferParsed && canToggleParsed ? (
       <div className="shrink-0 px-4 py-2 border-b border-line-light bg-sea-subtle/50 text-caption text-ink-soft flex items-center gap-3 flex-wrap">
-        <span>划选文字或点一下插图，就能保存为阅读摘录。</span>
+        <span>划选重点就能保存为阅读摘录或问 Tina。</span>
         <button
           type="button"
           className="text-sea font-medium hover:underline"
@@ -304,7 +321,7 @@ export function CompanionReadPage() {
       </div>
     ) : contentMeta?.is_scanned_pdf ? (
       <div className="shrink-0 px-4 py-2 border-b border-line-light bg-sea-subtle/50 text-caption text-ink-soft">
-        扫描件已打开智能解析稿（MD），可划选文字或点选插图 tip。
+        扫描件已打开智能解析稿，划选重点即可保存为阅读摘录或问 Tina。
       </div>
     ) : null
 
@@ -328,6 +345,7 @@ export function CompanionReadPage() {
         scrollToPage(n)
       }}
       tipRefreshKey={tipRefreshKey}
+      draftPrompt={assistDraft}
     />
   )
 
@@ -379,11 +397,7 @@ export function CompanionReadPage() {
   )
 
   const mainReader = (
-    <div
-      className="flex-1 flex flex-col min-w-0 [&_img[data-tip-image]]:cursor-pointer [&_img[data-tip-image]]:hover:ring-2 [&_img[data-tip-image]]:hover:ring-sea/30"
-      data-tip-doc={docId}
-      data-tip-doc-name={docName}
-    >
+    <div className="flex-1 flex flex-col min-w-0">
       <div className="h-14 shrink-0 border-b border-line-light bg-paper flex items-center gap-2 px-4">
         {showToc && !railOpen && !fullscreen && (
           <button
@@ -440,7 +454,11 @@ export function CompanionReadPage() {
       {warningBanner}
 
       {viewMode === "pdf" ? (
-        <div className="relative flex-1 min-h-0 p-2 bg-paper-2">
+        <div
+          className="relative flex-1 min-h-0 p-2 bg-paper-2"
+          data-tip-doc={docId}
+          data-tip-doc-name={docName}
+        >
           <ReadingDocumentPane
             docId={docId}
             viewMode="pdf"
@@ -454,6 +472,8 @@ export function CompanionReadPage() {
         <div
           ref={scrollRef}
           onScroll={handleScroll}
+          data-tip-doc={docId}
+          data-tip-doc-name={docName}
           className="relative flex-1 overflow-y-auto scroll-thin p-4 md:p-8 bg-paper"
         >
           {loadingPages ? (
