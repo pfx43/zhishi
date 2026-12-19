@@ -12,6 +12,13 @@ import { AppShell } from "@/components/layout/AppShell"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { SectionHeader } from "@/components/blocks/SectionHeader"
 import { TimelineStep } from "@/components/blocks/TimelineStep"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 import { kbApi } from "@/lib/api"
 import { notifyCompletedTasks } from "@/lib/taskNotify"
@@ -23,6 +30,7 @@ const DOCUMENT_EXTENSIONS = [".txt", ".md", ".csv", ".json", ".html", ".htm", ".
 const IMAGE_EXTENSIONS = [".png", ".jpg", ".jpeg", ".webp", ".bmp"]
 const SUPPORTED_EXTENSIONS = [...DOCUMENT_EXTENSIONS, ...IMAGE_EXTENSIONS]
 const SUPPORTED_LABEL = "PDF、Word、文本、表格和常见图片"
+const NO_GROUP_VALUE = "__none__"
 
 /**
  * 把「文档状态」翻译成任务提示：返回非 null 表示**终态**，轮询应当停止。
@@ -597,29 +605,64 @@ export function UploadPage() {
       </button>
 
       <div className="my-3 flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-line-light pb-3 text-small text-ink-soft">
-        <label className="flex items-center gap-2">
-          文件类型
-          <select className="min-h-11 rounded-sm border border-line bg-surface px-2 md:min-h-8" value={active} onChange={(event) => setActive(event.target.value)}>
-            {uploadMethods.map((method) => <option key={method.id} value={method.id}>{method.title}</option>)}
-          </select>
-        </label>
+        <div className="flex items-center gap-2">
+          <label htmlFor="upload-method-select">文件类型</label>
+          <Select value={active} onValueChange={setActive}>
+            <SelectTrigger id="upload-method-select" size="sm" className="min-w-[7.5rem]">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {uploadMethods.map((method) => (
+                <SelectItem key={method.id} value={method.id}>
+                  {method.title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
         {collections.length > 0 && (
-          <label className="flex items-center gap-2">分区
-            <select className="min-h-11 rounded-sm border border-line bg-surface px-2 md:min-h-8" value={selectedCollectionId} onChange={(event) => {
-              setSelectedCollectionId(event.target.value)
-              setSelectedGroupId("")
-            }}>
-              {collections.map((collection) => <option key={collection.id} value={collection.id}>{collection.name}</option>)}
-            </select>
-          </label>
+          <div className="flex items-center gap-2">
+            <label htmlFor="upload-collection-select">分区</label>
+            <Select
+              value={selectedCollectionId}
+              onValueChange={(value) => {
+                setSelectedCollectionId(value)
+                setSelectedGroupId("")
+              }}
+            >
+              <SelectTrigger id="upload-collection-select" size="sm" className="min-w-[6.5rem]">
+                <SelectValue placeholder="选择分区" />
+              </SelectTrigger>
+              <SelectContent>
+                {collections.map((collection) => (
+                  <SelectItem key={collection.id} value={collection.id}>
+                    {collection.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         )}
         {groups.length > 0 && (
-          <label className="flex items-center gap-2">资料组
-            <select className="min-h-11 rounded-sm border border-line bg-surface px-2 md:min-h-8" value={selectedGroupId} onChange={(event) => setSelectedGroupId(event.target.value)}>
-              <option value="">不加入资料组</option>
-              {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
-            </select>
-          </label>
+          <div className="flex items-center gap-2">
+            <label htmlFor="upload-group-select">资料组</label>
+            <Select
+              value={selectedGroupId || NO_GROUP_VALUE}
+              onValueChange={(value) => setSelectedGroupId(value === NO_GROUP_VALUE ? "" : value)}
+            >
+              <SelectTrigger id="upload-group-select" size="sm" className="min-w-[7.5rem]">
+                <SelectValue placeholder="不加入资料组" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_GROUP_VALUE}>不加入资料组</SelectItem>
+                {groups.map((group) => (
+                  <SelectItem key={group.id} value={group.id}>
+                    {group.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         )}
         {!isPackageMode && <label className="flex min-h-11 cursor-pointer items-center gap-2 md:min-h-8">
           <input type="checkbox" checked={forceOcr} onChange={(event) => setForceOcr(event.target.checked)} />

@@ -26,6 +26,20 @@ if (!window.ResizeObserver) {
   window.ResizeObserver = ResizeObserverMock as unknown as typeof ResizeObserver
 }
 
+// jsdom 未实现 Pointer Capture 与 scrollIntoView，Radix Select 打开/按键选择依赖它们
+if (!Element.prototype.hasPointerCapture) {
+  Element.prototype.hasPointerCapture = () => false
+}
+if (!Element.prototype.setPointerCapture) {
+  Element.prototype.setPointerCapture = () => {}
+}
+if (!Element.prototype.releasePointerCapture) {
+  Element.prototype.releasePointerCapture = () => {}
+}
+if (!Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {}
+}
+
 // 每个测试前清空 localStorage，保证 api 地址等状态隔离
 beforeEach(() => {
   localStorage.clear()

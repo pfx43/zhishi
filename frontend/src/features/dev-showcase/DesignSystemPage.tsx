@@ -68,6 +68,13 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { InsetGroup, InsetRow } from "@/components/blocks/InsetGroup"
 import { PageHeader } from "@/components/blocks/PageHeader"
 import { ProgressMeter } from "@/components/blocks/ProgressMeter"
@@ -398,6 +405,7 @@ export function DesignSystemPage() {
   const [sheetOpen, setSheetOpen] = useState(false)
   const [islandTab, setIslandTab] = useState(0)
   const [searchValue, setSearchValue] = useState("")
+  const [selectDemo, setSelectDemo] = useState("doc")
   const [demoMessage, setDemoMessage] = useState("")
   const [taskLimit, setTaskLimit] = useState("")
 
@@ -826,6 +834,28 @@ export function DesignSystemPage() {
                   <div className="space-y-3">
                     <p className="text-[12px] font-medium text-ink-soft">输入与检索控件</p>
                     <Input placeholder="标准输入框（rounded-sm 8px）" />
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Select value={selectDemo} onValueChange={setSelectDemo}>
+                        <SelectTrigger size="sm" aria-label="小号下拉框">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="doc">文档或图片</SelectItem>
+                          <SelectItem value="camera">拍照</SelectItem>
+                          <SelectItem value="package">导入书本包</SelectItem>
+                        </SelectContent>
+                      </Select>
+                      <Select value={selectDemo} onValueChange={setSelectDemo}>
+                        <SelectTrigger aria-label="默认下拉框" className="flex-1 min-w-[10rem]">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="doc">文档或图片</SelectItem>
+                          <SelectItem value="camera">拍照</SelectItem>
+                          <SelectItem value="package">导入书本包</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
                     <SearchInput
                       value={searchValue}
                       onChange={(e) => setSearchValue(e.target.value)}

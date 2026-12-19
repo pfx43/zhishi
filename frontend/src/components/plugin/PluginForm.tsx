@@ -11,6 +11,13 @@ import { Loader2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Textarea } from "@/components/ui/textarea"
 
 /**
@@ -247,11 +254,6 @@ function initialValues(fields: PluginFormField[]): Record<string, string | boole
 
 type FormMessage = { kind: "success" | "error"; text: string }
 
-const FIELD_INPUT_CLASS =
-  "h-10 w-full rounded-md border border-line bg-surface px-3.5 text-body text-ink-primary " +
-  "placeholder:text-ink-tertiary focus:outline-none focus:border-primary/50 " +
-  "focus:ring-2 focus:ring-primary/10 transition-[border-color,box-shadow,opacity] duration-[140ms] ease-out-snappy disabled:opacity-50 disabled:cursor-not-allowed"
-
 /**
  * 渲染一个 C2 表单；``submitForm`` 由页面宿主注入，没有时表单只读并提示。
  *
@@ -441,27 +443,45 @@ export function PluginForm({
                   aria-required={field.required}
                   onChange={(event) => setValue(field.name, event.target.value)}
                 />
-              ) : field.type === "select" ? (
-                <select
-                  id={inputId}
-                  className={FIELD_INPUT_CLASS}
-                  value={typeof values[field.name] === "string" ? (values[field.name] as string) : ""}
-                  disabled={disabled}
-                  aria-invalid={Boolean(error)}
-                  aria-required={field.required}
-                  onChange={(event) => setValue(field.name, event.target.value)}
-                >
-                  {/* 空选项：必选显示「请选择」；可选显示「未选择」，用户不选就不发送该键 */}
-                  <option value="">
-                    {field.placeholder || (field.required ? "请选择" : "未选择")}
-                  </option>
-                  {(field.options ?? []).map((option) => (
-                    <option key={option} value={option}>
-                      {option}
-                    </option>
-                  ))}
-                </select>
-              ) : (
+              ) : field.type === "select" ? (() => {
+                const options = field.options ?? []
+                const emptySentinel = options.includes("__empty__")
+                  ? "__zhujian_plugin_empty__"
+                  : "__empty__"
+                const current =
+                  typeof values[field.name] === "string" ? (values[field.name] as string) : ""
+                const emptyLabel = field.placeholder || (field.required ? "请选择" : "未选择")
+                return (
+                  <Select
+                    value={current === "" ? (field.required ? "" : emptySentinel) : current}
+                    disabled={disabled}
+                    onValueChange={(next) =>
+                      setValue(field.name, next === emptySentinel ? "" : next)
+                    }
+                  >
+                    <SelectTrigger
+                      id={inputId}
+                      size="lg"
+                      className="w-full"
+                      aria-invalid={Boolean(error)}
+                      aria-required={field.required}
+                    >
+                      <SelectValue placeholder={emptyLabel} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {/* 空选项：必选仅作占位提示；可选保留「未选择」项，用户不选/清空就不发送该键 */}
+                      {!field.required ? (
+                        <SelectItem value={emptySentinel}>{emptyLabel}</SelectItem>
+                      ) : null}
+                      {options.map((option) => (
+                        <SelectItem key={option} value={option}>
+                          {option}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )
+              })() : (
                 <Input
                   id={inputId}
                   type={field.type === "number" ? "number" : "text"}

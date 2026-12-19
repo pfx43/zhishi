@@ -1,5 +1,12 @@
 import { Link } from "react-router-dom"
 import { Button } from "@/components/ui/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 ﻿/**
  * 章节导图画布（Tina 工作台 · graph mode）。
  *
@@ -1140,23 +1147,30 @@ export function GraphCanvas(props: GraphCanvasProps): JSX.Element {
       {/* 工具栏：资料下拉 + 缩放/复位/整页 */}
       <div className="flex shrink-0 items-center gap-1.5 border-b border-line-soft bg-paper/90 px-2 py-1.5">
         <Network className="h-3.5 w-3.5 shrink-0 text-sea" />
-        <select
+        <Select
           value={selectedDocId}
-          onChange={(event) => {
-            setSelectedDocId(event.target.value)
+          onValueChange={(value) => {
+            setSelectedDocId(value)
             setError("")
           }}
-          aria-label="选择资料"
-          title={activeDocName}
-          className="min-w-0 max-w-[46%] cursor-pointer truncate rounded-md border border-line-soft bg-surface px-1.5 py-1 text-caption text-ink outline-none transition-colors hover:border-sea/40 focus:border-sea/50"
         >
-          {!hasDocOption && <option value={selectedDocId}>{activeDocName}</option>}
-          {props.docs.map((doc) => (
-            <option key={doc.id} value={doc.id}>
-              {doc.name}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger
+            size="sm"
+            aria-label="选择资料"
+            title={activeDocName}
+            className="min-w-0 max-w-[46%]"
+          >
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent className="max-w-[min(22rem,calc(100vw-2rem))]">
+            {!hasDocOption && <SelectItem value={selectedDocId}>{activeDocName}</SelectItem>}
+            {props.docs.map((doc) => (
+              <SelectItem key={doc.id} value={doc.id}>
+                {doc.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         {props.docsAreDemo && (
           <span className="shrink-0 rounded-full bg-paper-2 px-1.5 py-0.5 text-[10px] text-ink-soft">
             演示

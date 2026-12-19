@@ -105,11 +105,12 @@ it("asks about a node in the single global rail and moves the same rail to the o
 it("clears the previous node before starting a new Tina conversation after a graph document switch", async () => {
   const rail = within(await askAboutRank())
   const selector = screen.getByRole("combobox", { name: "选择资料" })
-  fireEvent.change(selector, { target: { value: "d2" } })
+  fireEvent.click(selector)
+  fireEvent.click(await screen.findByRole("option", { name: "微积分" }))
   expect(screen.getByLabelText("Tina 上下文")).toHaveTextContent("无")
   expect(rail.queryByText("《线性代数》 · 秩")).toBeNull()
   expect(await screen.findByRole("button", { name: /知识点.*导数/ })).toBeInTheDocument()
-  expect(selector).toHaveValue("d2")
+  expect(selector).toHaveTextContent("微积分")
 
   fireEvent.click(rail.getByRole("button", { name: "新对话" }))
   expect(rail.getByText("图谱 · 断点")).toBeInTheDocument()
@@ -122,16 +123,17 @@ it("clears the previous node before starting a new Tina conversation after a gra
 it("clears the Tina node label when the doc query catches up with the dropdown selection", async () => {
   renderGraph()
   const selector = screen.getByRole("combobox", { name: "选择资料" })
-  expect(selector).toHaveValue("d1")
-  fireEvent.change(selector, { target: { value: "d2" } })
+  expect(selector).toHaveTextContent("线性代数")
+  fireEvent.click(selector)
+  fireEvent.click(await screen.findByRole("option", { name: "微积分" }))
   fireEvent.click(await screen.findByRole("button", { name: /知识点.*导数/ }))
   fireEvent.click(screen.getByRole("button", { name: "问 Tina" }))
   const label = screen.getByLabelText("Tina 上下文")
   expect(label).toHaveTextContent("《微积分》 · 导数")
-  expect(selector).toHaveValue("d2")
+  expect(selector).toHaveTextContent("微积分")
 
   fireEvent.click(screen.getByRole("link", { name: "切换图谱链接" }))
-  expect(selector).toHaveValue("d2")
+  expect(selector).toHaveTextContent("微积分")
   expect(label).toHaveTextContent("无")
 })
 

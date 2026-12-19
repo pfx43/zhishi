@@ -13,6 +13,13 @@ import { Card } from "@/components/ui/card"
 import { Chip } from "@/components/ui/chip"
 import { Button } from "@/components/ui/button"
 import { EmptyState } from "@/components/ui/empty-state"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { plansApi } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import type { PlanTask, StudyPlan } from "@/types"
@@ -300,18 +307,18 @@ export function PlansPage() {
 
           {showNewTask && (
             <div className="mb-3 space-y-2">
-              <select
-                value={taskPlan}
-                onChange={(e) => setTaskPlan(e.target.value)}
-                className="w-full h-10 px-3 rounded-sm bg-paper-2 border border-line text-body text-ink focus:outline-none focus:border-sea"
-              >
-                <option value="">选择计划…</option>
-                {plans.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.title}
-                  </option>
-                ))}
-              </select>
+              <Select value={taskPlan} onValueChange={setTaskPlan}>
+                <SelectTrigger size="lg" aria-label="选择计划" className="w-full">
+                  <SelectValue placeholder="选择计划…" />
+                </SelectTrigger>
+                <SelectContent>
+                  {plans.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.title}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
               <input
                 type="text"
                 value={taskTitle}

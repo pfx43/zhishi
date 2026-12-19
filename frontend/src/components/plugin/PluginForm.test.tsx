@@ -66,10 +66,9 @@ describe("PluginForm 渲染", () => {
     expect(screen.getByLabelText(/单词/)).toHaveAttribute("maxlength", "32")
     expect(screen.getByLabelText(/释义/).tagName).toBe("TEXTAREA")
     expect(screen.getByLabelText(/目标/)).toHaveAttribute("type", "number")
-    const select = screen.getByLabelText(/分类/) as HTMLSelectElement
-    expect(select.tagName).toBe("SELECT")
-    // required select 默认留空（第一项是「请选择」空选项），等用户选择
-    expect(select.value).toBe("")
+    const select = screen.getByRole("combobox", { name: /分类/ })
+    // required select 默认留空（占位提示为「请选择」），等用户选择
+    expect(select).toHaveTextContent("请选择")
     expect(screen.getByLabelText(/已掌握/)).toHaveAttribute("type", "checkbox")
     expect(screen.getByRole("button", { name: "保存" })).toBeEnabled()
   })
@@ -135,7 +134,8 @@ describe("PluginForm 校验与提交", () => {
     await user.type(screen.getByLabelText(/单词/), "apple")
     await user.type(screen.getByLabelText(/释义/), "苹果")
     await user.type(screen.getByLabelText(/目标/), "3")
-    await user.selectOptions(screen.getByLabelText(/分类/), "进阶")
+    await user.click(screen.getByRole("combobox", { name: /分类/ }))
+    await user.click(await screen.findByRole("option", { name: "进阶" }))
     await user.click(screen.getByLabelText(/已掌握/))
     await user.click(screen.getByRole("button", { name: "保存" }))
 
@@ -156,7 +156,7 @@ describe("PluginForm 校验与提交", () => {
     // reset=true：文本/数字清空，必选 select 回到「请选择」，checkbox 取消
     expect(screen.getByLabelText(/单词/)).toHaveValue("")
     expect(screen.getByLabelText(/目标/)).toHaveValue(null)
-    expect((screen.getByLabelText(/分类/) as HTMLSelectElement).value).toBe("")
+    expect(screen.getByRole("combobox", { name: /分类/ })).toHaveTextContent("请选择")
     expect(screen.getByLabelText(/已掌握/)).not.toBeChecked()
   })
 
@@ -273,9 +273,8 @@ describe("PluginForm 校验与提交", () => {
       submitForm,
     })
 
-    const select = screen.getByLabelText(/分类/) as HTMLSelectElement
-    expect(select.value).toBe("")
-    expect(screen.getByText("未选择")).toBeInTheDocument()
+    const select = screen.getByRole("combobox", { name: /分类/ })
+    expect(select).toHaveTextContent("未选择")
 
     await user.type(screen.getByLabelText(/单词/), "apple")
     await user.click(screen.getByRole("button", { name: "提交" }))
@@ -288,7 +287,8 @@ describe("PluginForm 校验与提交", () => {
     )
 
     // 选中后正常发送；reset 后回到「未选择」
-    await user.selectOptions(screen.getByLabelText(/分类/), "进阶")
+    await user.click(screen.getByRole("combobox", { name: /分类/ }))
+    await user.click(await screen.findByRole("option", { name: "进阶" }))
     await user.type(screen.getByLabelText(/单词/), "pear")
     await user.click(screen.getByRole("button", { name: "提交" }))
     await waitFor(() =>
@@ -298,7 +298,7 @@ describe("PluginForm 校验与提交", () => {
         expect.objectContaining({ signal: expect.anything() }),
       ),
     )
-    expect((screen.getByLabelText(/分类/) as HTMLSelectElement).value).toBe("")
+    expect(screen.getByRole("combobox", { name: /分类/ })).toHaveTextContent("未选择")
   })
 
   it("失败显示的 detail 会剥离 ALM/软连字符/word joiner 等不可见字符", async () => {

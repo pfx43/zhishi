@@ -2,6 +2,13 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { ArrowLeft, CheckCircle2, ChevronLeft, ChevronRight, Clock, FileText, ImagePlus, Loader2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { examPaperApi, type ExamPaperDetail, type ExamPaperSection } from "@/features/exam-papers/examPaperApi"
 import { cn } from "@/lib/utils"
 import { formatPaperText } from "@/features/exam-papers/paperText"
@@ -17,6 +24,8 @@ type SubmitResult = {
   unanswered: number
   score: number
 }
+
+const NO_MATCH_VALUE = "__none__"
 
 function formatClock(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds))
@@ -450,16 +459,20 @@ export function PaperRunView({
         {isMatching ? (
           <div className="mt-2 flex items-center gap-2">
             <span className="text-caption text-ink-tertiary">匹配段落</span>
-            <select
-              value={answers[question.id] || ""}
-              onChange={(event) => setAnswer(question.id, event.target.value)}
-              className="rounded-lg border border-line-light bg-surface px-2.5 py-1.5 text-small text-ink outline-none focus:border-sea/50"
+            <Select
+              value={answers[question.id] || NO_MATCH_VALUE}
+              onValueChange={(value) => setAnswer(question.id, value === NO_MATCH_VALUE ? "" : value)}
             >
-              <option value="">选择 A–O</option>
-              {"ABCDEFGHIJKLMNO".split("").map((letter) => (
-                <option key={letter} value={letter}>{letter}</option>
-              ))}
-            </select>
+              <SelectTrigger size="sm" aria-label="匹配段落" className="min-w-[6.5rem]">
+                <SelectValue placeholder="选择 A–O" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value={NO_MATCH_VALUE}>选择 A–O</SelectItem>
+                {"ABCDEFGHIJKLMNO".split("").map((letter) => (
+                  <SelectItem key={letter} value={letter}>{letter}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
         ) : options.length ? (
           <div className="mt-2 grid gap-1.5 sm:grid-cols-2">

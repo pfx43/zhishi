@@ -16,6 +16,13 @@ import { PageHeader } from "@/components/blocks/PageHeader"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { SearchInput } from "@/components/ui/search-input"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import {
   AlertDialog,
@@ -721,25 +728,34 @@ export function PluginsPage() {
                         />
                       ) : null}
                     </label>
-                    {field.type === "boolean" ? null : field.type === "select" ? (
-                      <select
-                        className="mt-1 w-full rounded-md border border-line bg-paper px-2.5 py-1.5 text-small text-ink-primary focus:outline-none focus:border-primary/50"
-                        value={String(value ?? "")}
-                        disabled={configSaving}
-                        onChange={(e) =>
-                          setConfigValues((prev) => ({
-                            ...prev,
-                            [field.key]: e.target.value,
-                          }))
-                        }
-                      >
-                        {(field.options || []).map((opt) => (
-                          <option key={opt} value={opt}>
-                            {opt}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
+                    {field.type === "boolean" ? null : field.type === "select" ? (() => {
+                      const options = field.options || []
+                      const current = String(value ?? "")
+                      const emptySentinel = options.includes("__empty__") ? "__zhujian_empty__" : "__empty__"
+                      return (
+                        <Select
+                          value={current === "" ? (options.includes("") ? emptySentinel : "") : current}
+                          disabled={configSaving}
+                          onValueChange={(next) =>
+                            setConfigValues((prev) => ({
+                              ...prev,
+                              [field.key]: next === emptySentinel ? "" : next,
+                            }))
+                          }
+                        >
+                          <SelectTrigger size="sm" aria-label={label} className="mt-1 w-full">
+                            <SelectValue placeholder="请选择" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {options.map((opt) => (
+                              <SelectItem key={opt || emptySentinel} value={opt === "" ? emptySentinel : opt}>
+                                {opt || "未选择"}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )
+                    })() : (
                       <input
                         type={field.type === "number" ? "number" : field.secret ? "password" : "text"}
                         className="mt-1 w-full rounded-md border border-line bg-paper px-2.5 py-1.5 text-small text-ink-primary focus:outline-none focus:border-primary/50"
