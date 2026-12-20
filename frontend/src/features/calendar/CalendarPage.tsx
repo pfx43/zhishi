@@ -147,6 +147,39 @@ function CalendarWorkspace({ account, api }: ReturnType<typeof usePlanningIdenti
     if (schedule.today !== knownToday) setKnownToday(schedule.today)
   }, [schedule.today, knownToday])
   const { plan, today } = schedule
+  // 首次存在目标且未来 7 天仍有空白学习日时，后端会在后台单飞生成排程；
+  // 这里做轻量有界自动重拉（3s / 8s），避免用户必须手动刷新才能看到刚生成的未来计划。
+  const recheckCount = useRef(0)
+  const recheckGoalId = useRef<string | undefined>(undefined)
+  useEffect(() => {
+    const goalId = plan?.goal?.id
+    if (goalId !== recheckGoalId.current) {
+      recheckGoalId.current = goalId
+      recheckCount.current = 0
+    }
+    if (!plan || !goalId || schedule.loading || schedule.unavailable || recheckCount.current >= 2) return
+    const end = shift(today, 7)
+    const hasEmptyFutureStudyDay = plan.days.some(
+      (item) =>
+        item.date > today &&
+        item.date <= end &&
+        item.day_role !== "rest" &&
+        item.day_role !== "blocked" &&
+        (item.budget_minutes ?? 0) > 0 &&
+        item.tasks.length === 0 &&
+        item.deferred_out_traces.length === 0,
+    )
+    if (!hasEmptyFutureStudyDay) {
+      recheckCount.current = 0
+      return
+    }
+    const delay = recheckCount.current === 0 ? 3_000 : 8_000
+    recheckCount.current += 1
+    const timer = window.setTimeout(() => {
+      if (document.visibilityState === "visible" && current()) schedule.reload()
+    }, delay)
+    return () => window.clearTimeout(timer)
+  }, [plan, today, schedule.loading, schedule.unavailable, schedule.reload])
   const selected = selection ?? today
   const { animateSelection, dayMotionClass } = useDayMotion(selected)
   const setSelection = (date: string) => {

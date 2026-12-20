@@ -191,6 +191,22 @@ def _enqueue_daily_task(db: Session, row: DailyTask) -> None:
                     row.expired_at.isoformat() if row.expired_at else None
                 ),
                 "evidence_json": row.evidence_json,
+                "stage_id": getattr(row, "stage_id", None),
+                "original_date": (
+                    row.original_date.isoformat()
+                    if getattr(row, "original_date", None)
+                    else None
+                ),
+                "estimated_minutes": getattr(row, "estimated_minutes", 20),
+                "locked": bool(getattr(row, "locked", False)),
+                "adjustment_source": getattr(row, "adjustment_source", None) or "none",
+                "defer_reason": getattr(row, "defer_reason", None),
+                "defer_reason_tags_json": getattr(row, "defer_reason_tags_json", None) or "[]",
+                "updated_at": (
+                    row.updated_at.isoformat()
+                    if getattr(row, "updated_at", None)
+                    else None
+                ),
                 "created_at": (
                     row.created_at.isoformat() if row.created_at else None
                 ),
@@ -261,8 +277,9 @@ def upsert_active_goal(
     return row
 
 
-def _due_day(row: DailyTask) -> date:
-    """到期日：due_at 的日历日；没有则次日。恢复后会把 due_at 延到本任务日结束（次日 04:00）。"""
+def _due_day(row: DailyTask, *, tz: Any = None) -> date:
+    """到期日：due_at 的日历日；没有则次日。恢复后会把 due_at 延到本任务日结束（次日换日时刻）。"""
+    zone = tz or _TASK_TZ
     due: Any = row.due_at
     if isinstance(due, str):
         raw = due.replace("Z", "+00:00").split(".")[0]
@@ -272,22 +289,30 @@ def _due_day(row: DailyTask) -> date:
             due = None
     if isinstance(due, datetime):
         if due.tzinfo is not None:
-            due = due.astimezone(_TASK_TZ).replace(tzinfo=None)
+            due = due.astimezone(zone).replace(tzinfo=None)
         return due.date()
     if isinstance(due, date):
         return due
     return row.for_date + timedelta(days=1)
 
 
-def expire_overdue_tasks(db: Session) -> int:
-    """昨天及更早仍 pending、且宽限期已过的任务标为超时。每天的行都留着。任务日 04:00 换日。"""
-    today = _today()
+def expire_overdue_tasks(
+    db: Session,
+    *,
+    today: Optional[date] = None,
+    tz: Any = None,
+) -> int:
+    """昨天及更早仍 pending、且宽限期已过的任务标为超时。每天的行都留着。
+
+    默认按东八区 04:00 换日；动态排期服务传入用户配置的 ``today`` 与 ``tz``。
+    """
+    ref_today = today if today is not None else _today()
     rows = (
         db.query(DailyTask)
         .filter(
             DailyTask.user_id == USER_ID,
             DailyTask.status == "pending",
-            DailyTask.for_date < today,
+            DailyTask.for_date < ref_today,
         )
         .all()
     )
@@ -296,10 +321,11 @@ def expire_overdue_tasks(db: Session) -> int:
     now = _now()
     n = 0
     for row in rows:
-        if _due_day(row) > today:
+        if _due_day(row, tz=tz) > ref_today:
             continue
         row.status = "expired"
         row.expired_at = now
+        row.updated_at = now.replace(tzinfo=None)
         n += 1
     if n:
         db.commit()
@@ -1428,8 +1454,10 @@ def _mark_completed(task: DailyTask, evidence: dict[str, Any]) -> None:
     事件在调用方 commit **之后**才发（F10-7）：commit 失败时不能留下"任务已完成"
     的幽灵事件；并发完成用 ``_complete_pending_task_cas``。
     """
+    now = _now()
     task.status = "completed"
-    task.completed_at = _now()
+    task.completed_at = now
+    task.updated_at = now.replace(tzinfo=None)
     task.evidence_json = json.dumps(evidence, ensure_ascii=False)
 
 
@@ -1477,6 +1505,7 @@ def _complete_pending_task_cas(
         .values(
             status="completed",
             completed_at=now,
+            updated_at=now.replace(tzinfo=None),
             evidence_json=json.dumps(evidence, ensure_ascii=False),
         )
     )
@@ -1485,6 +1514,7 @@ def _complete_pending_task_cas(
         return False
     task.status = "completed"
     task.completed_at = now
+    task.updated_at = now.replace(tzinfo=None)
     task.evidence_json = json.dumps(evidence, ensure_ascii=False)
     return True
 

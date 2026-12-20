@@ -29,7 +29,9 @@ const routes = new Set(JSON.parse(discovery.stdout).map(([method, path]) => key(
 const planned = new Set()
 // The English plugin and C2 host register these only while the plugin is enabled.
 const dynamic = new Set([
-  "GET /dict", "POST /words/add", "GET /decks", "POST /decks", "GET /review/settings",
+  "GET /dict", "POST /words/add", "POST /words/remove", "POST /words/reopen",
+  "POST /words/{param}", "GET /words", "GET /stats", "GET /settings", "POST /settings",
+  "GET /decks", "POST /decks", "GET /review/settings",
   "POST /review/settings", "POST /review/add", "GET /review/next", "POST /review/grade",
   "GET /listening", "POST /listening/bind", "GET /listening/{param}/transcript",
   "POST /listening/{param}/transcript", "POST /listening/{param}/transcript/translate",

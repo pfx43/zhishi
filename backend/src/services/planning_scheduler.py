@@ -20,14 +20,9 @@ from sqlalchemy.orm import Session
 from ..core.database import SessionLocal, current_user_key
 from ..models.goal import DailyTask
 from .planning import (
-    _DEFAULT_TZ,
-    _boundary_hour,
     _push_tasks_best_effort,
-    day_role_and_budget,
+    empty_future_study_days,
     future_window_empty,
-    get_or_create_preferences,
-    study_today,
-    task_estimated_minutes,
 )
 from .task import (
     USER_ID,
@@ -48,32 +43,7 @@ _COOLDOWN_SECONDS = 30.0
 
 
 def _empty_future_slots(db: Session, days_ahead: int = 7) -> list[dict[str, Any]]:
-    prefs = get_or_create_preferences(db)
-    today = study_today(prefs.timezone or _DEFAULT_TZ, _boundary_hour(prefs))
-    end = today + timedelta(days=days_ahead)
-    existing_rows = (
-        db.query(DailyTask)
-        .filter(
-            DailyTask.user_id == USER_ID,
-            DailyTask.for_date > today,
-            DailyTask.for_date <= end,
-        )
-        .all()
-    )
-    planned_by_day: dict[date, int] = {}
-    for r in existing_rows:
-        planned_by_day[r.for_date] = planned_by_day.get(r.for_date, 0) + task_estimated_minutes(r)
-
-    slots: list[dict[str, Any]] = []
-    for offset in range(1, days_ahead + 1):
-        d = today + timedelta(days=offset)
-        role, budget = day_role_and_budget(d, prefs)
-        if role in ("rest", "blocked") or budget <= 0:
-            continue
-        if planned_by_day.get(d, 0) > 0:
-            continue
-        slots.append({"date": d.isoformat(), "day_role": role, "budget_minutes": budget})
-    return slots
+    return empty_future_study_days(db, days_ahead=days_ahead)
 
 
 def fill_future_days_fallback(db: Session, *, days_ahead: int = 7) -> int:

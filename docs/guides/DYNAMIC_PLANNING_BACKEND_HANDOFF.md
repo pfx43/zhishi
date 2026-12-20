@@ -1,5 +1,13 @@
 # 竹渐本地客户端「动态排期」后端实现、分工、集成打包与测试交接指南
 
+> [!NOTE]
+> **最新状态（2026-12-20，`zhishi` `preview` 分支）**：  
+> - **Phase 1 本地后端已全面实现**：全部 10 个 `/api/v1/planning/*` 端点（含 Pydantic `response_model`、`planning_rules.py` 纯规则层、AI 顺延 + 硬约束校验 + 确定性兜底、多日后台逐天补排、自定义时区换日超时、`GET /reminders` 真游标分页）、`CalendarPage` 首次有界自动刷新、`check-api-contract.mjs` 全量 0 偏差、3 项既有缺陷修复与登录/注册人机验证去重票据流程均已落地并通过本地测试矩阵（含真实 `data/zhishi.db` 拷贝热升级、双设备同步冲突、Golden 矩阵、真实 `uvicorn` 子进程端到端 HTTP 冒烟）。  
+> - **多端同步与云端白名单差异（`zhixu-backend` 侧待对齐项）**：  
+>   1. `zhishi` 侧 `sync.py` 已补全 `daily_tasks` 新增 8 列、`completed` 不可回退、`updated_at` LWW、跨 ID 指纹碰撞保护，以及 `planning_preferences`（高 `version` 优先）与 `planning_reminders`（状态单调推进）写回器；  
+>   2. 静态核查发现 `zhixu-backend` 的 `origin/main` 尚无 `/api/v1/kb/import-tasks` 与 `sync_service.py`（目前仅位于 `origin/test/multiuser-zhishi`）；为避免老版云端白名单返回 `422 unknown_table` 拖垮全量 `pull()`，`planning_preferences` 与 `planning_reminders` 默认隔离在 `PLANNING_SYNC_TABLES`，待云端 `CLIENT_LOCAL_TABLES` 加入这两张表后，设置环境变量 `ZHISHI_PLANNING_CLOUD_SYNC=1` 即可全自动开启。  
+>   3. **本地测试矩阵命令**：`pytest tests/test_planning_*.py tests/test_bugfixes_planning_prereqs.py tests/test_auth_captcha.py -v`；前端 `npm run test:fast`。
+
 > **文档用途**：面向接手「动态学习日历、智能顺延与主动提醒」后端开发、集成打包及 QA 测试的协作成员，提供 1:1 对齐前端契约的完整实现规范、分工拆解、打包命令与验收清单。  
 > **关联上游 Issue**：[`wangchuri/zhishi#5`](https://github.com/wangchuri/zhishi/issues/5)  
 > **前端状态**：✅ 已全部设计、实现并通过 L1–L4 自动化验收（`pfx43/zhishi` `preview` / `master` 分支，基线提交 `3bd5007`）。  

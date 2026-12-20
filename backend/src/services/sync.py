@@ -53,6 +53,8 @@ from ..models import (
     UserProfile,
     ExamPaper,
     ExamAttempt,
+    PlanningPreferences,
+    PlanningReminder,
 )
 
 logger = logging.getLogger(__name__)
@@ -83,7 +85,7 @@ BACKOFF_MAX_SECONDS = 300.0
 DEFAULT_PUSH_LIMIT = 100
 DEFAULT_PULL_LIMIT = 500
 
-# 参与同步的表（pull 写回也只做这几张，其余见 _WRITE_BACK 的 TODO）
+# 参与同步的表（pull 写回也只做这几张；保持与云端 zhixu-backend 白名单兼容）
 SYNC_TABLES: tuple[str, ...] = (
     "user_notes",
     "chapter_study_plan_progress",
@@ -102,6 +104,13 @@ SYNC_TABLES: tuple[str, ...] = (
     "daily_tasks",
     "exam_papers",
     "exam_attempts",
+)
+
+# 动态排期扩展表：默认不并入 SYNC_TABLES，避免老版云端白名单返回 422 unknown_table 拖垮全量 pull。
+# 云端 CLIENT_LOCAL_TABLES 加入这两张表后，可通过 apply_remote_records / ZHISHI_PLANNING_CLOUD_SYNC=1 启用。
+PLANNING_SYNC_TABLES: tuple[str, ...] = (
+    "planning_preferences",
+    "planning_reminders",
 )
 
 PUSH_PATH = "/api/v1/sync/push"
@@ -403,8 +412,53 @@ _DAILY_TASK_FIELDS = (
     "completed_at",
     "expired_at",
     "evidence_json",
+    "stage_id",
+    "original_date",
+    "estimated_minutes",
+    "locked",
+    "adjustment_source",
+    "defer_reason",
+    "defer_reason_tags_json",
+    "updated_at",
     "created_at",
 )
+
+_PLANNING_PREFERENCES_FIELDS = (
+    "user_id",
+    "version",
+    "daily_minutes",
+    "weekend_enabled",
+    "weekend_daily_minutes",
+    "catchup_weekdays_json",
+    "rest_weekdays_json",
+    "blocked_dates_json",
+    "timezone",
+    "day_boundary_hour",
+    "updated_at",
+)
+
+_PLANNING_REMINDER_FIELDS = (
+    "user_id",
+    "dedupe_key",
+    "kind",
+    "due_at",
+    "expires_at",
+    "preview_id",
+    "task_ids_json",
+    "title",
+    "message",
+    "state",
+    "snoozed_until",
+    "updated_at",
+)
+
+_REMINDER_STATE_RANK = {
+    "pending": 0,
+    "shown": 1,
+    "snoozed": 2,
+    "dismissed": 3,
+    "invalidated": 4,
+}
 
 _CHAPTER_PLAN_FIELDS = (
     "document_id",
@@ -595,10 +649,14 @@ def _apply_fields(
     if compare_ts and not _should_overwrite(row, payload):
         return False
     kinds = _column_kinds(type(row))
+    table_cols = getattr(getattr(row, "__table__", None), "columns", {})
     for field in allowed:
         if field not in payload:
             continue
         value = payload[field]
+        col = table_cols.get(field) if hasattr(table_cols, "get") else None
+        if value is None and col is not None and not col.nullable:
+            continue
         kind = kinds.get(field)
         if kind is None:
             # 非 ORM 对象（或模型里没有这列）时退回手写白名单
@@ -710,11 +768,13 @@ def _is_degraded_path(path_json: str | None) -> bool:
 
 
 def _write_daily_task(db: Session, record: dict) -> int:
-    """daily_tasks：按 id upsert（今日任务）。
+    """daily_tasks：按 id 或 (user_id, for_date, fingerprint) 幂等合并。
 
-    必须同步：否则两台设备的「今日任务」各生成一套，进度对不上。
-    (user_id, for_date, fingerprint) 有唯一约束——同一件事在另一台设备
-    已经生成过就更新那条，不要插重复。
+    合并权威（防多端冲突丢证据）：
+    1. **completed 不可回退**：本地已完成时，忽略任何非 completed 的远端覆盖；
+       远端已完成而本地未完成时，无条件接收完成证据（即便时间戳较早）。
+    2. 其余状态按 ``updated_at``（无则 ``created_at``）新者胜。
+    3. 移动 ``for_date`` 若与另一条同指纹行碰撞：已完成优先，否则新者胜，绝不抛 IntegrityError。
     """
     rid = _record_id(record)
     if not rid:
@@ -724,50 +784,144 @@ def _write_daily_task(db: Session, record: dict) -> int:
         return 0
     row = db.get(DailyTask, rid)
     if record.get("deleted"):
-        if row is None:
+        if row is None or row.status == "completed":
             return 0
         db.delete(row)
         return 1
+    parsed_for_date = _parse_dt(payload.get("for_date"))
+    incoming_day = parsed_for_date.date() if parsed_for_date is not None else None
+    incoming_fp = str(payload.get("fingerprint") or "").strip()
+    incoming_uid = int(payload.get("user_id") or 1)
+    incoming_status = str(payload.get("status") or "").strip().lower()
+    is_new = False
+
     if row is None:
-        fp = str(payload.get("fingerprint") or "").strip()
-        for_date = payload.get("for_date")
-        if fp and for_date:
-            # for_date 是 Date 列，必须拿 .date() 去比：
-            # 拿 datetime 比 SQLite 里存成 '2026-12-03' 的 DATE 永远不相等
-            # （更糟的是驱动会抛类型错误，被外层 except 吞掉 → 那条记录静默丢失）。
-            parsed = _parse_dt(for_date)
-            day = parsed.date() if parsed is not None else None
-            if day is not None:
-                row = (
-                    db.query(DailyTask)
-                    .filter(
-                        DailyTask.user_id == int(payload.get("user_id") or 1),
-                        DailyTask.for_date == day,
-                        DailyTask.fingerprint == fp,
-                    )
-                    .first()
+        if incoming_fp and incoming_day is not None:
+            row = (
+                db.query(DailyTask)
+                .filter(
+                    DailyTask.user_id == incoming_uid,
+                    DailyTask.for_date == incoming_day,
+                    DailyTask.fingerprint == incoming_fp,
                 )
+                .first()
+            )
         if row is None:
             title = str(payload.get("title") or "").strip()
             kind = str(payload.get("kind") or "").strip()
             checker = str(payload.get("checker") or "").strip()
-            if not title or not kind or not checker or not fp:
-                return 0  # 这几个都是 NOT NULL
-            parsed_date = _parse_dt(for_date)
-            if parsed_date is None:
-                return 0
+            if not title or not kind or not checker or not incoming_fp or incoming_day is None:
+                return 0  # NOT NULL 必填字段缺失
             row = DailyTask(
                 id=rid,
-                user_id=int(payload.get("user_id") or 1),
-                for_date=parsed_date.date() if hasattr(parsed_date, "date") else parsed_date,
+                user_id=incoming_uid,
+                for_date=incoming_day,
                 title=title,
                 kind=kind,
                 checker=checker,
-                fingerprint=fp,
+                fingerprint=incoming_fp,
             )
             db.add(row)
-    if not _apply_fields(row, payload, _DAILY_TASK_FIELDS):
-        return 0  # 本地更新，保留本地
+            is_new = True
+
+    if not is_new:
+        local_completed = row.status == "completed"
+        remote_completed = incoming_status == "completed"
+        # 已核销完成态不可被未完成/过期/顺延快照回退
+        if local_completed and not remote_completed:
+            # 仅允许补齐缺失的排期元数据（如锁定/备注），绝不改 status/for_date/completed_at/evidence_json
+            return 0
+        compare_ts = not (remote_completed and not local_completed)
+        if compare_ts and not _should_overwrite(row, payload):
+            return 0
+
+        target_day = incoming_day if incoming_day is not None else row.for_date
+        target_fp = incoming_fp or row.fingerprint
+        if (target_day != row.for_date or target_fp != row.fingerprint) and target_fp:
+            other = (
+                db.query(DailyTask)
+                .filter(
+                    DailyTask.user_id == incoming_uid,
+                    DailyTask.for_date == target_day,
+                    DailyTask.fingerprint == target_fp,
+                    DailyTask.id != row.id,
+                )
+                .first()
+            )
+            if other is not None:
+                if other.status == "completed" and not remote_completed:
+                    return 0
+                if not remote_completed and not _should_overwrite(other, payload):
+                    return 0
+                db.delete(other)
+                db.flush()
+
+    _apply_fields(row, payload, _DAILY_TASK_FIELDS, compare_ts=False)
+    return 1
+
+
+def _write_planning_preferences(db: Session, record: dict) -> int:
+    """planning_preferences：高 ``version`` 优先；同版本按 ``updated_at`` 新者胜。"""
+    payload = _payload_of(record)
+    if not payload or record.get("deleted"):
+        return 0
+    uid = int(payload.get("user_id") or 1)
+    row = db.get(PlanningPreferences, uid)
+    incoming_ver = int(payload.get("version") or 1)
+    if row is None:
+        row = PlanningPreferences(user_id=uid, version=incoming_ver)
+        db.add(row)
+        _apply_fields(row, payload, _PLANNING_PREFERENCES_FIELDS, compare_ts=False)
+        return 1
+    local_ver = int(row.version or 0)
+    if incoming_ver < local_ver:
+        return 0
+    if incoming_ver == local_ver and not _should_overwrite(row, payload):
+        return 0
+    _apply_fields(row, payload, _PLANNING_PREFERENCES_FIELDS, compare_ts=False)
+    return 1
+
+
+def _write_planning_reminder(db: Session, record: dict) -> int:
+    """planning_reminders：按 id 或 (user_id, dedupe_key) 合并，状态单调推进不回弹。"""
+    rid = _record_id(record)
+    payload = _payload_of(record)
+    if not payload or record.get("deleted"):
+        return 0
+    uid = int(payload.get("user_id") or 1)
+    dedupe_key = str(payload.get("dedupe_key") or "").strip()
+    if not dedupe_key:
+        return 0
+    row = db.get(PlanningReminder, rid) if rid else None
+    if row is None:
+        row = (
+            db.query(PlanningReminder)
+            .filter(
+                PlanningReminder.user_id == uid,
+                PlanningReminder.dedupe_key == dedupe_key,
+            )
+            .first()
+        )
+    incoming_state = str(payload.get("state") or "pending").strip().lower()
+    if row is None:
+        row = PlanningReminder(
+            id=rid or f"rem_{dedupe_key}",
+            user_id=uid,
+            dedupe_key=dedupe_key,
+            state=incoming_state,
+        )
+        db.add(row)
+        _apply_fields(row, payload, _PLANNING_REMINDER_FIELDS, compare_ts=False)
+        return 1
+
+    local_rank = _REMINDER_STATE_RANK.get((row.state or "pending").lower(), 0)
+    remote_rank = _REMINDER_STATE_RANK.get(incoming_state, 0)
+    if remote_rank < local_rank:
+        # 绝不让旧的 pending/shown 覆盖已 dismissed/invalidated 的提醒
+        return 0
+    if remote_rank == local_rank and not _should_overwrite(row, payload):
+        return 0
+    _apply_fields(row, payload, _PLANNING_REMINDER_FIELDS, compare_ts=False)
     return 1
 
 
@@ -1391,6 +1545,8 @@ _TABLE_MODELS: dict[str, Any] = {
     "document_learning_paths": DocumentLearningPath,
     "chapter_study_plans": ChapterStudyPlan,
     "daily_tasks": DailyTask,
+    "planning_preferences": PlanningPreferences,
+    "planning_reminders": PlanningReminder,
     "exam_papers": ExamPaper,
     "exam_attempts": ExamAttempt,
 }
@@ -1398,6 +1554,7 @@ _TABLE_MODELS: dict[str, Any] = {
 # 主键不是 id 的表：record_id 用哪个列
 _TABLE_ID_COLUMN: dict[str, str] = {
     "user_profiles": "user_id",  # 单行档案，主键就是 user_id
+    "planning_preferences": "user_id",
 }
 
 
@@ -1430,6 +1587,8 @@ _WRITE_BACK: dict[str, Callable[[Session, dict], int]] = {
     "document_learning_paths": _write_learning_path,
     "chapter_study_plans": _write_chapter_plan,
     "daily_tasks": _write_daily_task,
+    "planning_preferences": _write_planning_preferences,
+    "planning_reminders": _write_planning_reminder,
     "exam_papers": _write_exam_paper,
     "exam_attempts": _write_exam_attempt,
 }
@@ -2369,6 +2528,23 @@ class SyncService:
         """重置游标后全量拉一遍（登录 zhixu 成功后用，Agent B 的 api/auth.py 调它）。"""
         self.reset_cursor(db)
         return await self.pull(db)
+
+    def apply_remote_records(
+        self, db: Session, table_name: str, records: list[dict[str, Any]]
+    ) -> int:
+        """把远端同步记录批量合并到本地表（单条 SAVEPOINT，供 pull 与双设备冲突测试共用）。"""
+        writer = _WRITE_BACK.get(table_name)
+        if writer is None:
+            return 0
+        applied = 0
+        for rec in records:
+            try:
+                with db.begin_nested():
+                    applied += int(writer(db, rec) or 0)
+            except Exception:  # noqa: BLE001
+                logger.warning("应用远端记录失败 table=%s", table_name, exc_info=True)
+        db.commit()
+        return applied
 
     # ---- 状态 ----
 

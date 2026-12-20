@@ -1,23 +1,18 @@
-"""动态学习日历与智能顺延服务（本地 SQLite 闭环）。
+"""动态学习日历与智能顺延服务（本地 SQLite 闭环 + 多端同步衔接）。
 
-契约唯一准绳：``frontend/src/lib/planningApi.ts`` Zod Schema。
-关键口径：
-- 星期编号：**0=周日, 1=周一, ..., 6=周六**（JS ``getUTCDay``），Python ``date.weekday()``
-  需经 :func:`js_weekday`（``(d.weekday() + 1) % 7``）转换；
-- 负荷单位：**分钟**；
-- ``load_state`` 枚举：``light | balanced | full | overloaded``；
-- 错误通过 :class:`AppError` 返回扁平 ``{"detail": ..., "code": ...}``；
-- 预览过期必须返回 HTTP **410**（``PREVIEW_EXPIRED``）；
-- 智能顺延（``reschedule``）优先由 LLM 结合任务难度、类型与每日剩余容量给出落点和三层理由，
-  经服务端硬约束逐条校验；断网、超时（10s）或输出违背约束时自动回退确定性排程。
+纯规则（时区、JS 星期、容量预算、确定性排程兜底）见 ``planning_rules.py``；
+后台多日生成见 ``planning_scheduler.py``。
+本模块负责持久化编排、乐观锁/幂等状态机、AI 方案硬约束校验与主动提醒游标分页。
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import json
 import logging
+import os
 import re
 import threading
 import uuid
@@ -25,7 +20,6 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturesTimeoutError
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Any, Optional
-from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
@@ -44,6 +38,27 @@ from ..schemas.planning import (
     PlanningPreferencesIn,
     PreviewRequestIn,
 )
+from .planning_rules import (
+    DEFAULT_BOUNDARY_HOUR as _DEFAULT_BOUNDARY_HOUR,
+    DEFAULT_TZ as _DEFAULT_TZ,
+    HREF_RE as _HREF_RE,
+    boundary_hour_of as _boundary_hour,
+    day_name_zh as _day_name_zh,
+    day_role_and_budget,
+    deterministic_plan,
+    difficulty_hint,
+    due_at_for_day as _due_at_for_day,
+    iso_local_wall as _iso_local_wall,
+    iso_utc as _iso_utc,
+    js_weekday,
+    load_state_for,
+    loads_dict as _loads_dict,
+    loads_list as _loads_list,
+    pref_lists as _pref_lists,
+    study_today,
+    tz_info as _tz_info,
+    utc_now as _utc_now,
+)
 from .task import (
     USER_ID,
     _enqueue_daily_task,
@@ -58,60 +73,23 @@ logger = logging.getLogger(__name__)
 MAX_RANGE_DAYS = 180
 PREVIEW_TTL_HOURS = 4
 LLM_PREVIEW_TIMEOUT_SECONDS = 10.0
-_HREF_RE = re.compile(r"^/(?!/)[^\\\s]*$")
-_DEFAULT_TZ = "Asia/Shanghai"
-_DEFAULT_BOUNDARY_HOUR = 4
 _TIER_DEFAULT_MINUTES = {"gentle": 30, "normal": 60, "strict": 90}
-_KIND_DIFFICULTY = {
-    "quiz": "中等偏高（主动检索作答）",
-    "generate": "中等（材料出题梳理）",
-    "learn": "较高（章节精读与 Tina 口头验收）",
-    "upload": "轻（上传解析资料）",
-}
 
 
-# ── 时间与星期口径 ────────────────────────────────────────────────
+def _planning_cloud_sync_enabled() -> bool:
+    """扩展表（planning_preferences / planning_reminders）默认 opt-in，避免老云端白名单返回 422。"""
+    return os.environ.get("ZHISHI_PLANNING_CLOUD_SYNC", "").strip().lower() in {"1", "true", "yes"}
 
 
-def _utc_now() -> datetime:
-    return datetime.now(timezone.utc).replace(tzinfo=None)
-
-
-def _tz_info(tz_name: Optional[str]):
-    name = (tz_name or _DEFAULT_TZ).strip() or _DEFAULT_TZ
+def _enqueue_planning_row(db: Session, table_name: str, record_id: str, row: Any) -> None:
+    if not _planning_cloud_sync_enabled():
+        return
     try:
-        return ZoneInfo(name)
-    except Exception:  # noqa: BLE001 - 非法或 Windows 缺 tzdata 时回退东八区
-        return timezone(timedelta(hours=8))
+        from .sync import _row_payload, sync_service
 
-
-def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
-    if dt is None:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    else:
-        dt = dt.astimezone(timezone.utc)
-    return dt.isoformat().replace("+00:00", "Z")
-
-
-def _iso_local_wall(dt: Optional[datetime], tz_name: str) -> Optional[str]:
-    """``daily_tasks.due_at`` 在旧表中存东八区墙钟 naive 时间；对外补时区偏移。"""
-    if dt is None:
-        return None
-    tz = _tz_info(tz_name)
-    aware = dt.replace(tzinfo=tz) if dt.tzinfo is None else dt.astimezone(tz)
-    return aware.isoformat()
-
-
-def js_weekday(day: date) -> int:
-    """Python ``weekday()``（0=周一..6=周日）→ JS ``getUTCDay()``（0=周日..6=周六）。"""
-    return (day.weekday() + 1) % 7
-
-
-def _boundary_hour(prefs: PlanningPreferences) -> int:
-    raw = prefs.day_boundary_hour
-    return _DEFAULT_BOUNDARY_HOUR if raw is None else int(raw)
+        sync_service.enqueue(db, table_name, record_id, "upsert", _row_payload(row))
+    except Exception:  # noqa: BLE001 - 同步入队失败不影响本地闭环
+        logger.debug("enqueue %s 失败 id=%s", table_name, record_id, exc_info=True)
 
 
 def _assert_no_duplicate_on_date(db: Session, task: DailyTask, target_date: date, message: str) -> None:
@@ -129,37 +107,6 @@ def _assert_no_duplicate_on_date(db: Session, task: DailyTask, target_date: date
         raise AppError(message, status_code=409, code="TASK_DUPLICATE_ON_DATE")
 
 
-def study_today(tz_name: str = _DEFAULT_TZ, boundary_hour: int = _DEFAULT_BOUNDARY_HOUR) -> date:
-    local = datetime.now(_tz_info(tz_name))
-    if local.hour < boundary_hour:
-        return (local - timedelta(days=1)).date()
-    return local.date()
-
-
-def _due_at_for_day(for_date: date, boundary_hour: int) -> datetime:
-    return datetime.combine(for_date + timedelta(days=1), time(hour=boundary_hour))
-
-
-def _loads_list(raw: Optional[str]) -> list[Any]:
-    if not raw:
-        return []
-    try:
-        data = json.loads(raw)
-        return data if isinstance(data, list) else []
-    except Exception:  # noqa: BLE001
-        return []
-
-
-def _loads_dict(raw: Optional[str]) -> dict[str, Any]:
-    if not raw:
-        return {}
-    try:
-        data = json.loads(raw)
-        return data if isinstance(data, dict) else {}
-    except Exception:  # noqa: BLE001
-        return {}
-
-
 def _safe_href(raw: Optional[str], kind: str, payload: dict[str, Any], task_id: str) -> Optional[str]:
     candidate = raw or href_for(kind, payload, task_id=task_id)
     if isinstance(candidate, str) and _HREF_RE.match(candidate):
@@ -171,6 +118,14 @@ def _safe_href(raw: Optional[str], kind: str, payload: dict[str, Any], task_id: 
 def _request_hash(payload: dict[str, Any]) -> str:
     encoded = json.dumps(payload, sort_keys=True, ensure_ascii=False, default=str)
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _expire_with_prefs(db: Session, prefs: PlanningPreferences) -> tuple[str, int, date]:
+    tz_name = prefs.timezone or _DEFAULT_TZ
+    boundary = _boundary_hour(prefs)
+    today = study_today(tz_name, boundary)
+    expire_overdue_tasks(db, today=today, tz=_tz_info(tz_name))
+    return tz_name, boundary, today
 
 
 def _push_tasks_best_effort() -> None:
@@ -229,20 +184,12 @@ def get_or_create_preferences(db: Session) -> PlanningPreferences:
         blocked_dates_json="[]",
         timezone=_DEFAULT_TZ,
         day_boundary_hour=_DEFAULT_BOUNDARY_HOUR,
+        updated_at=_utc_now(),
     )
     db.add(row)
     db.commit()
     db.refresh(row)
     return row
-
-
-def _pref_lists(prefs: PlanningPreferences) -> tuple[set[int], set[int], set[str]]:
-    catchup = {int(v) for v in _loads_list(prefs.catchup_weekdays_json) if isinstance(v, int) and 0 <= v <= 6}
-    rest = {int(v) for v in _loads_list(prefs.rest_weekdays_json) if isinstance(v, int) and 0 <= v <= 6}
-    blocked = {str(v)[:10] for v in _loads_list(prefs.blocked_dates_json) if v}
-    # 若同一星期同时配置了休息与缓冲，以休息日为准
-    catchup -= rest
-    return catchup, rest, blocked
 
 
 def preferences_out(prefs: PlanningPreferences, *, include_version: bool = True) -> dict[str, Any]:
@@ -277,48 +224,22 @@ def update_preferences(db: Session, body: PlanningPreferencesIn) -> dict[str, An
     if body.timezone and body.timezone.strip():
         prefs.timezone = body.timezone.strip()
     prefs.version = int(prefs.version) + 1
+    prefs.updated_at = _utc_now()
     db.commit()
     db.refresh(prefs)
+    _enqueue_planning_row(db, "planning_preferences", str(prefs.user_id), prefs)
     return preferences_out(prefs, include_version=True)
 
 
-def day_role_and_budget(day: date, prefs: PlanningPreferences) -> tuple[str, int]:
-    """返回 ``(day_role, budget_minutes)``；严格使用 JS 星期编号。"""
-    catchup, rest, blocked = _pref_lists(prefs)
-    iso = day.isoformat()
-    jw = js_weekday(day)
-    if iso in blocked:
-        return "blocked", 0
-    if jw in rest:
-        return "rest", 0
-    role = "catchup" if jw in catchup else "normal"
-    if jw in (0, 6):
-        if not prefs.weekend_enabled:
-            return role, 0
-        return role, max(0, int(prefs.weekend_daily_minutes))
-    return role, max(0, int(prefs.daily_minutes))
-
-
-def load_state_for(planned: int, budget: int) -> str:
-    if planned > budget:
-        return "overloaded"
-    if budget > 0 and planned >= budget * 0.9:
-        return "full"
-    if planned > 0:
-        return "balanced"
-    return "light"
-
-
 def task_estimated_minutes(row: DailyTask) -> int:
-    stored = getattr(row, "estimated_minutes", None)
+    stored = row.estimated_minutes
     if isinstance(stored, int) and stored > 0:
         return stored
     return estimate_task_minutes_from_payload(row.kind, _loads_dict(row.payload_json))
 
 
 def _task_tags(row: DailyTask) -> list[str]:
-    raw = _loads_list(getattr(row, "defer_reason_tags_json", None))
-    return [str(x) for x in raw if str(x).strip()]
+    return [str(x) for x in _loads_list(row.defer_reason_tags_json) if str(x).strip()]
 
 
 def _task_visual_state(row: DailyTask, today: date) -> str:
@@ -333,7 +254,7 @@ def _is_overdue_unlocked(row: DailyTask, today: date) -> bool:
     return (
         row.for_date < today
         and row.status in ("pending", "expired", "overdue")
-        and not bool(getattr(row, "locked", False))
+        and not bool(row.locked)
     )
 
 
@@ -342,25 +263,25 @@ def planning_task_out(row: DailyTask, today: date, tz_name: str) -> dict[str, An
     return {
         "id": row.id,
         "goal_id": row.goal_id,
-        "stage_id": getattr(row, "stage_id", None),
+        "stage_id": row.stage_id,
         "task_date": row.for_date.isoformat(),
-        "original_date": row.original_date.isoformat() if getattr(row, "original_date", None) else None,
+        "original_date": row.original_date.isoformat() if row.original_date else None,
         "due_at": _iso_local_wall(row.due_at, tz_name),
         "title": row.title,
         "kind": row.kind,
         "status": row.status,
         "estimated_minutes": task_estimated_minutes(row),
         "completed_at": _iso_utc(row.completed_at),
-        "locked": bool(getattr(row, "locked", False)),
+        "locked": bool(row.locked),
         "visual_state": _task_visual_state(row, today),
-        "adjustment_source": getattr(row, "adjustment_source", None) or "none",
-        "defer_reason": getattr(row, "defer_reason", None),
+        "adjustment_source": row.adjustment_source or "none",
+        "defer_reason": row.defer_reason,
         "defer_reason_tags": _task_tags(row),
         "href": _safe_href(row.href, row.kind, payload, row.id),
     }
 
 
-# ── 日历查询 ──────────────────────────────────────────────────────
+# ── 日历查询与空窗扫描 ────────────────────────────────────────────
 
 
 def _compute_pace(
@@ -372,15 +293,10 @@ def _compute_pace(
     if not goal or not goal.valid_until or goal.valid_until < today:
         return {"has_warning": False}
     days_remaining = (goal.valid_until - today).days + 1
-    available_minutes = 0
-    for offset in range(min(days_remaining, 180)):
-        _, budget = day_role_and_budget(today + timedelta(days=offset), prefs)
-        available_minutes += budget
-    study_days = sum(
-        1
-        for offset in range(min(days_remaining, 180))
-        if day_role_and_budget(today + timedelta(days=offset), prefs)[1] > 0
-    )
+    span = min(days_remaining, 180)
+    budgets = [day_role_and_budget(today + timedelta(days=offset), prefs)[1] for offset in range(span)]
+    available_minutes = sum(budgets)
+    study_days = sum(1 for b in budgets if b > 0)
     required_daily = int(round(pending_minutes / max(1, study_days))) if pending_minutes > 0 else 0
     has_warning = pending_minutes > available_minutes and pending_minutes > 0
     if has_warning:
@@ -397,17 +313,17 @@ def _compute_pace(
     }
 
 
-def get_plan(db: Session, from_date: date, to_date: date) -> dict[str, Any]:
+def _validate_date_range(from_date: date, to_date: date) -> None:
     if from_date > to_date:
         raise AppError("开始日期不能晚于结束日期", status_code=400, code="INVALID_DATE_RANGE")
     if (to_date - from_date).days >= MAX_RANGE_DAYS:
         raise AppError(f"查询跨度不能超过 {MAX_RANGE_DAYS} 天", status_code=400, code="INVALID_DATE_RANGE")
 
-    expire_overdue_tasks(db)
+
+def get_plan(db: Session, from_date: date, to_date: date) -> dict[str, Any]:
+    _validate_date_range(from_date, to_date)
     prefs = get_or_create_preferences(db)
-    tz_name = prefs.timezone or _DEFAULT_TZ
-    boundary = _boundary_hour(prefs)
-    today = study_today(tz_name, boundary)
+    tz_name, boundary, today = _expire_with_prefs(db, prefs)
     goal = get_active_goal(db)
 
     all_rows = (
@@ -428,17 +344,16 @@ def get_plan(db: Session, from_date: date, to_date: date) -> dict[str, Any]:
             overdue_count += 1
         if row.status != "completed" and row.for_date <= pace_end:
             pending_minutes_in_window += task_estimated_minutes(row)
-        orig = getattr(row, "original_date", None)
-        if orig is not None and orig != row.for_date:
-            traces_by_date.setdefault(orig, []).append(
+        if row.original_date is not None and row.original_date != row.for_date:
+            traces_by_date.setdefault(row.original_date, []).append(
                 {
                     "task_id": row.id,
                     "title": row.title,
-                    "original_date": orig.isoformat(),
+                    "original_date": row.original_date.isoformat(),
                     "moved_to_date": row.for_date.isoformat(),
-                    "defer_reason": getattr(row, "defer_reason", None),
+                    "defer_reason": row.defer_reason,
                     "defer_reason_tags": _task_tags(row),
-                    "adjustment_source": getattr(row, "adjustment_source", None) or "ai_reschedule",
+                    "adjustment_source": row.adjustment_source or "ai_reschedule",
                 }
             )
 
@@ -489,30 +404,35 @@ def get_plan(db: Session, from_date: date, to_date: date) -> dict[str, Any]:
     }
 
 
-def future_window_empty(db: Session, days_ahead: int = 7) -> bool:
-    """检查未来学习日（排除休息/不可排日）是否全为空任务。"""
+def empty_future_study_days(db: Session, days_ahead: int = 7) -> list[dict[str, Any]]:
+    """逐天扫描 ``(today, today + days_ahead]`` 中既无任务、也无主动移出留痕的可用学习日。"""
     if get_active_goal(db) is None:
-        return False
+        return []
     prefs = get_or_create_preferences(db)
     today = study_today(prefs.timezone or _DEFAULT_TZ, _boundary_hour(prefs))
     end = today + timedelta(days=days_ahead)
-    study_dates = [
-        today + timedelta(days=i)
-        for i in range(1, days_ahead + 1)
-        if day_role_and_budget(today + timedelta(days=i), prefs)[1] > 0
-    ]
-    if not study_dates:
-        return False
-    existing = (
-        db.query(DailyTask.id)
-        .filter(
-            DailyTask.user_id == USER_ID,
-            DailyTask.for_date > today,
-            DailyTask.for_date <= end,
-        )
-        .first()
-    )
-    return existing is None
+
+    rows = db.query(DailyTask).filter(DailyTask.user_id == USER_ID).all()
+    occupied_dates: set[date] = set()
+    for r in rows:
+        if today < r.for_date <= end:
+            occupied_dates.add(r.for_date)
+        if r.original_date is not None and r.original_date != r.for_date and today < r.original_date <= end:
+            occupied_dates.add(r.original_date)
+
+    slots: list[dict[str, Any]] = []
+    for offset in range(1, days_ahead + 1):
+        d = today + timedelta(days=offset)
+        role, budget = day_role_and_budget(d, prefs)
+        if role in ("rest", "blocked") or budget <= 0 or d in occupied_dates:
+            continue
+        slots.append({"date": d.isoformat(), "day_role": role, "budget_minutes": budget})
+    return slots
+
+
+def future_window_empty(db: Session, days_ahead: int = 7) -> bool:
+    """兼容旧调用：存在至少一个待补齐的空白未来学习日时返回 True。"""
+    return bool(empty_future_study_days(db, days_ahead=days_ahead))
 
 
 # ── 单任务锁定与手动改期 ──────────────────────────────────────────
@@ -539,7 +459,7 @@ def patch_task(db: Session, task_id: str, body: PatchPlanTaskIn) -> dict[str, An
             body.task_date,
             f"{body.task_date.isoformat()} 已有完全相同的学习任务，无法重复放置",
         )
-        if getattr(row, "original_date", None) is None:
+        if row.original_date is None:
             row.original_date = row.for_date
         row.for_date = body.task_date
         row.status = "pending"
@@ -548,17 +468,21 @@ def patch_task(db: Session, task_id: str, body: PatchPlanTaskIn) -> dict[str, An
         row.adjustment_source = "manual"
         changed = True
 
-    if body.locked is not None and bool(getattr(row, "locked", False)) != bool(body.locked):
+    if body.locked is not None and bool(row.locked) != bool(body.locked):
         row.locked = bool(body.locked)
         changed = True
 
     if changed:
+        now = _utc_now()
+        row.updated_at = now
         prefs.version = int(prefs.version) + 1
-        _invalidate_resolved_reminders(db, today, prefs)
+        prefs.updated_at = now
+        _invalidate_resolved_reminders(db, today)
         db.commit()
         db.refresh(row)
         db.refresh(prefs)
         _enqueue_daily_task(db, row)
+        _enqueue_planning_row(db, "planning_preferences", str(prefs.user_id), prefs)
         _push_tasks_best_effort()
 
     out = planning_task_out(row, today, tz_name)
@@ -612,235 +536,6 @@ def _save_idempotency(
 # ── AI 顺延规划与硬约束校验 ──────────────────────────────────────
 
 
-def _day_name_zh(d: date) -> str:
-    return ["周日", "周一", "周二", "周三", "周四", "周五", "周六"][js_weekday(d)]
-
-
-def _short_date_zh(d: date) -> str:
-    return f"{d.month}月{d.day}日"
-
-
-def _difficulty_hint(row: DailyTask, today: date) -> str:
-    payload = _loads_dict(row.payload_json)
-    overdue_days = max(0, (today - row.for_date).days)
-    base = _KIND_DIFFICULTY.get(row.kind, "中等")
-    bits = [base, f"预计 {task_estimated_minutes(row)} 分钟"]
-    if overdue_days > 0:
-        bits.append(f"已逾期 {overdue_days} 天")
-    flt = str(payload.get("filter") or "")
-    if flt:
-        bits.append(f"题源:{flt}")
-    need = payload.get("need")
-    if need:
-        bits.append(f"量:{need}")
-    return "；".join(bits)
-
-
-def _deterministic_plan(
-    eligible: list[DailyTask],
-    mode: str,
-    today: date,
-    scan_end: date,
-    prefs: PlanningPreferences,
-    day_planned: dict[date, int],
-    day_fps: dict[date, set[str]],
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]], str, str]:
-    """确定性排程（同时作为 AI 超时/失败/违规时的兜底）。"""
-    changes: list[dict[str, Any]] = []
-    unresolved: list[dict[str, Any]] = []
-    sim_planned = dict(day_planned)
-    sim_fps: dict[date, set[str]] = {d: set(s) for d, s in day_fps.items()}
-
-    # 优先处理逾期久、预计用时较短或错题复习任务
-    def _sort_key(row: DailyTask) -> tuple[int, int, str]:
-        overdue = max(0, (today - row.for_date).days)
-        kind_pri = 0 if row.kind == "quiz" else 1 if row.kind == "learn" else 2
-        return (-overdue, kind_pri, row.created_at.isoformat() if row.created_at else "")
-
-    ordered = sorted(eligible, key=_sort_key) if mode == "reschedule" else sorted(
-        eligible, key=lambda r: (r.for_date, r.created_at or datetime.min)
-    )
-
-    candidate_days: list[tuple[date, str, int]] = []
-    cur = today
-    while cur <= scan_end:
-        role, budget = day_role_and_budget(cur, prefs)
-        candidate_days.append((cur, role, budget))
-        cur += timedelta(days=1)
-
-    for idx, row in enumerate(ordered):
-        est = task_estimated_minutes(row)
-        fp = row.fingerprint
-        overdue_days = max(0, (today - row.for_date).days)
-
-        if mode == "move_to_today":
-            target = today
-            if fp in sim_fps.setdefault(target, set()) and row.for_date != target:
-                unresolved.append(
-                    {"task_id": row.id, "title": row.title, "reason": "今天已有完全相同的任务", "code": "DUPLICATE_ON_DATE"}
-                )
-                continue
-            _, budget = day_role_and_budget(target, prefs)
-            before = sim_planned.get(target, 0)
-            after = before + (0 if row.for_date == target else est)
-            sim_planned[target] = after
-            sim_fps.setdefault(target, set()).add(fp)
-            tags = ["并入今天", "立即补齐" if overdue_days <= 1 else f"逾期{overdue_days}天"]
-            if budget > 0 and after > budget:
-                tags.append("略超今日预算")
-            reason = (
-                f"按你的选择并入今天一起做；今天负荷从 {before} 分钟升至 {after} 分钟"
-                + (f"（预算 {budget} 分钟）。" if budget > 0 else "。")
-            )
-            changes.append(
-                {
-                    "task_id": row.id,
-                    "title": row.title,
-                    "from_date": row.for_date.isoformat(),
-                    "to_date": target.isoformat(),
-                    "estimated_minutes": est,
-                    "reason_code": "move_to_today",
-                    "reason_tags": tags,
-                    "reason": reason,
-                    "load_before": before,
-                    "load_after": after,
-                    "budget_minutes": budget,
-                }
-            )
-            continue
-
-        if mode == "push_one_day":
-            start = max(today + timedelta(days=1), row.for_date + timedelta(days=1))
-            picked: Optional[tuple[date, str, int]] = None
-            # 第一轮找不超预算的非休息/不可排/无重日；找不到则退到最近可排非重日
-            for pass_strict in (True, False):
-                d = start
-                while d <= scan_end:
-                    role, budget = day_role_and_budget(d, prefs)
-                    if role in ("rest", "blocked") or budget <= 0 or fp in sim_fps.get(d, set()):
-                        d += timedelta(days=1)
-                        continue
-                    if not pass_strict or (sim_planned.get(d, 0) + est <= budget):
-                        picked = (d, role, budget)
-                        break
-                    d += timedelta(days=1)
-                if picked is not None:
-                    break
-            if picked is None:
-                unresolved.append(
-                    {"task_id": row.id, "title": row.title, "reason": "近期没有可用且不冲突的学习日", "code": "NO_AVAILABLE_DAY"}
-                )
-                continue
-            target, role, budget = picked
-            before = sim_planned.get(target, 0)
-            after = before + est
-            sim_planned[target] = after
-            sim_fps.setdefault(target, set()).add(fp)
-            tags = ["依次顺延", "保持原顺序"]
-            if role == "catchup":
-                tags.append("弹性缓冲日")
-            reason = f"保留原任务次序顺延至{_short_date_zh(target)}（{_day_name_zh(target)}），当天负荷由 {before}→{after} 分钟（预算 {budget} 分钟）。"
-            changes.append(
-                {
-                    "task_id": row.id,
-                    "title": row.title,
-                    "from_date": row.for_date.isoformat(),
-                    "to_date": target.isoformat(),
-                    "estimated_minutes": est,
-                    "reason_code": "push_one_day",
-                    "reason_tags": tags,
-                    "reason": reason,
-                    "load_before": before,
-                    "load_after": after,
-                    "budget_minutes": budget,
-                }
-            )
-            continue
-
-        # mode == "reschedule"：优先缓冲日 & 不超载且剩余容量最大日
-        valid_slots = [
-            (d, role, budget)
-            for (d, role, budget) in candidate_days
-            if role not in ("rest", "blocked") and budget > 0 and fp not in sim_fps.get(d, set())
-        ]
-        if not valid_slots:
-            unresolved.append(
-                {"task_id": row.id, "title": row.title, "reason": "近期全是休息日、不可排日或存在同日重复任务", "code": "NO_AVAILABLE_DAY"}
-            )
-            continue
-
-        def _slot_score(slot: tuple[date, str, int]) -> tuple[int, int, int, int]:
-            d, role, budget = slot
-            used = sim_planned.get(d, 0)
-            fits = 0 if used + est <= budget else 1
-            overflow = max(0, used + est - budget)
-            # 弹性缓冲日加权；刷题优先 3 天内趁热复测；剩余容量越多越优先
-            remaining = budget - used
-            catchup_bonus = 0 if role == "catchup" else 1
-            if row.kind == "quiz" and (d - today).days <= 3 and fits == 0:
-                urgency_bias = 0
-            else:
-                urgency_bias = 1
-            return (fits, overflow, catchup_bonus, -remaining + (d - today).days * 2 + urgency_bias)
-
-        target, role, budget = min(valid_slots, key=_slot_score)
-        before = sim_planned.get(target, 0)
-        after = before + est
-        sim_planned[target] = after
-        sim_fps.setdefault(target, set()).add(fp)
-        tags: list[str] = []
-        if role == "catchup":
-            tags.append("弹性缓冲日")
-        if after <= budget:
-            tags.append("负荷最轻")
-        else:
-            tags.append("超载最少")
-        if row.kind == "quiz":
-            tags.append("3天内宜复测" if (target - today).days <= 3 else "分散复测")
-        elif row.kind == "learn":
-            tags.append("留出整块时间")
-        elif overdue_days >= 2:
-            tags.append(f"逾期{overdue_days}天优先")
-        reason = (
-            f"避开休息/不可排日，放在{_short_date_zh(target)}（{_day_name_zh(target)}"
-            + (" · 缓冲日" if role == "catchup" else "")
-            + f"），当天负荷 {before}→{after} 分钟（预算 {budget} 分钟）。"
-        )
-        changes.append(
-            {
-                "task_id": row.id,
-                "title": row.title,
-                "from_date": row.for_date.isoformat(),
-                "to_date": target.isoformat(),
-                "estimated_minutes": est,
-                "reason_code": "load_balance" if role != "catchup" else "catchup_buffer",
-                "reason_tags": tags[:3],
-                "reason": reason,
-                "load_before": before,
-                "load_after": after,
-                "budget_minutes": budget,
-            }
-        )
-
-    if not changes:
-        summary = "当前没有需要调整的任务。"
-        strategy = "已核对现有负荷与日期约束，原计划保持不变。"
-    elif mode == "move_to_today":
-        total_min = sum(c["estimated_minutes"] for c in changes)
-        summary = f"将 {len(changes)} 项任务并入今天（共约 {total_min} 分钟）。"
-        strategy = "按你的要求把逾期任务集中到今天，已如实展示合并后的分钟负荷变化。"
-    elif mode == "push_one_day":
-        dates = sorted({c["to_date"] for c in changes})
-        summary = f"将 {len(changes)} 项任务依次顺延至 {dates[0]}～{dates[-1]}。"
-        strategy = "按原任务次序向后推移，自动跳过休息日、不可排日与重复任务。"
-    else:
-        max_load = max(c["load_after"] for c in changes)
-        dates = sorted({c["to_date"] for c in changes})
-        summary = f"将 {len(changes)} 项任务分散安排到 {len(dates)} 天（{dates[0]}～{dates[-1]}），调整后单日最高 {max_load} 分钟。"
-        strategy = "结合任务难度、逾期天数与每日分钟预算均衡分配，优先利用弹性缓冲日与负荷最轻日，并严格避开休息日与不可排日。"
-    return changes, unresolved, summary, strategy
-
-
 def _extract_json_object(text: str) -> Optional[dict[str, Any]]:
     raw = (text or "").strip()
     if not raw:
@@ -861,8 +556,10 @@ def _extract_json_object(text: str) -> Optional[dict[str, Any]]:
         return None
 
 
-def _invoke_llm_json(system_prompt: str, user_prompt: str, *, timeout_seconds: float = LLM_PREVIEW_TIMEOUT_SECONDS) -> Optional[dict[str, Any]]:
-    """调用云端网关 LLM 生成结构化 JSON；未登录/断网/超时一律返回 None 触发兜底。"""
+def _invoke_llm_json(
+    system_prompt: str, user_prompt: str, *, timeout_seconds: float = LLM_PREVIEW_TIMEOUT_SECONDS
+) -> Optional[dict[str, Any]]:
+    """调用云端网关 LLM 生成结构化 JSON；未登录 / 断网 / 超时一律返回 None 触发兜底。"""
     from ..core.llm import create_agent, visible_assistant_delta
 
     async def _call() -> str:
@@ -874,13 +571,9 @@ def _invoke_llm_json(system_prompt: str, user_prompt: str, *, timeout_seconds: f
                 chunks.append(content)
         return "".join(chunks)
 
-    def _run() -> str:
-        return asyncio.run(_call())
-
     pool = ThreadPoolExecutor(max_workers=1)
     try:
-        future = pool.submit(_run)
-        raw_text = future.result(timeout=timeout_seconds)
+        raw_text = pool.submit(lambda: asyncio.run(_call())).result(timeout=timeout_seconds)
     except (FuturesTimeoutError, Exception) as exc:  # noqa: BLE001
         logger.info("AI 顺延预览不可用或超时，回退确定性排程：%s", exc)
         pool.shutdown(wait=False, cancel_futures=True)
@@ -897,7 +590,6 @@ def _try_llm_reschedule_plan(
     day_planned: dict[date, int],
     day_fps: dict[date, set[str]],
 ) -> Optional[tuple[list[dict[str, Any]], str, str]]:
-    """由 AI 根据任务难度、逾期天数和每日容量设计落点与三层理由，并做硬约束校验。"""
     if not eligible:
         return None
     slot_map: dict[str, tuple[date, str, int]] = {}
@@ -931,7 +623,7 @@ def _try_llm_reschedule_plan(
             "kind": r.kind,
             "from_date": r.for_date.isoformat(),
             "estimated_minutes": task_estimated_minutes(r),
-            "difficulty": _difficulty_hint(r, today),
+            "difficulty": difficulty_hint(r, today, task_estimated_minutes(r)),
         }
         for r in eligible
     ]
@@ -945,11 +637,10 @@ def _try_llm_reschedule_plan(
         '输出格式：{"summary":"一句话总览","strategy_rationale":"整体策略说明",'
         '"assignments":[{"task_id":"...","to_date":"YYYY-MM-DD","reason_tags":["标签1","标签2"],"reason":"单项理由"}]}'
     )
-    user_prompt = json.dumps(
-        {"today": today.isoformat(), "tasks": tasks_payload, "candidate_days": slots_payload},
-        ensure_ascii=False,
+    parsed = _invoke_llm_json(
+        system_prompt,
+        json.dumps({"today": today.isoformat(), "tasks": tasks_payload, "candidate_days": slots_payload}, ensure_ascii=False),
     )
-    parsed = _invoke_llm_json(system_prompt, user_prompt)
     if not parsed:
         return None
 
@@ -983,9 +674,10 @@ def _try_llm_reschedule_plan(
         sim_planned[target_date] = after
         sim_fps.setdefault(target_date, set()).add(row.fingerprint)
         raw_tags = item.get("reason_tags") if isinstance(item.get("reason_tags"), list) else []
-        tags = [str(t).strip()[:16] for t in raw_tags if str(t).strip()][:3]
-        if not tags:
-            tags = ["AI 规划", "弹性缓冲日" if role == "catchup" else "容量均衡"]
+        tags = [str(t).strip()[:16] for t in raw_tags if str(t).strip()][:3] or [
+            "AI 规划",
+            "弹性缓冲日" if role == "catchup" else "容量均衡",
+        ]
         validated_changes.append(
             {
                 "task_id": row.id,
@@ -1003,7 +695,6 @@ def _try_llm_reschedule_plan(
         )
         seen_ids.add(tid)
 
-    # 要求覆盖全部候选任务（若缺项，整份回退确定性方案确保不漏任务）
     if len(seen_ids) != len(by_id):
         return None
     return validated_changes, summary[:300], strategy[:500]
@@ -1030,40 +721,39 @@ def create_preview(
     *,
     idempotency_key: Optional[str] = None,
 ) -> dict[str, Any]:
-    if body.from_date > body.to_date:
-        raise AppError("开始日期不能晚于结束日期", status_code=400, code="INVALID_DATE_RANGE")
-    if (body.to_date - body.from_date).days >= MAX_RANGE_DAYS:
-        raise AppError(f"查询跨度不能超过 {MAX_RANGE_DAYS} 天", status_code=400, code="INVALID_DATE_RANGE")
+    _validate_date_range(body.from_date, body.to_date)
 
     endpoint = "POST /api/v1/planning/preview"
-    req_dict = {
-        "mode": body.mode,
-        "from": body.from_date.isoformat(),
-        "to": body.to_date.isoformat(),
-        "task_ids": sorted(body.task_ids) if body.task_ids is not None else None,
-        "expected_version": int(body.expected_version),
-    }
-    req_hash = _request_hash(req_dict)
+    req_hash = _request_hash(
+        {
+            "mode": body.mode,
+            "from": body.from_date.isoformat(),
+            "to": body.to_date.isoformat(),
+            "task_ids": sorted(body.task_ids) if body.task_ids is not None else None,
+            "expected_version": int(body.expected_version),
+        }
+    )
     replayed = _check_idempotency(db, endpoint, idempotency_key, req_hash)
     if replayed is not None:
         return replayed
 
-    expire_overdue_tasks(db)
     prefs = get_or_create_preferences(db)
+    _, _, today = _expire_with_prefs(db, prefs)
     if int(body.expected_version) != int(prefs.version):
         raise AppError("学习安排刚有变化，请刷新后再试", status_code=409, code="PLAN_VERSION_CONFLICT")
 
-    today = study_today(prefs.timezone or _DEFAULT_TZ, _boundary_hour(prefs))
     scan_end = max(body.to_date, today + timedelta(days=14))
-
     all_rows = db.query(DailyTask).filter(DailyTask.user_id == USER_ID).all()
     eligible: list[DailyTask] = []
     unresolved_pre: list[dict[str, Any]] = []
 
     if body.task_ids is not None:
-        wanted = set(body.task_ids)
         by_id = {r.id: r for r in all_rows}
+        seen: set[str] = set()
         for tid in body.task_ids:
+            if tid in seen:
+                continue
+            seen.add(tid)
             row = by_id.get(tid)
             if row is None:
                 unresolved_pre.append({"task_id": tid, "reason": "任务不存在", "code": "NOT_FOUND"})
@@ -1071,14 +761,6 @@ def create_preview(
                 unresolved_pre.append({"task_id": tid, "title": row.title, "reason": "已完成，无需顺延", "code": "COMPLETED"})
             else:
                 eligible.append(row)
-        # 防止重复 id
-        seen: set[str] = set()
-        deduped: list[DailyTask] = []
-        for r in eligible:
-            if r.id in wanted and r.id not in seen:
-                seen.add(r.id)
-                deduped.append(r)
-        eligible = deduped
     else:
         eligible = [
             r
@@ -1086,7 +768,6 @@ def create_preview(
             if body.from_date <= r.for_date <= body.to_date and _is_overdue_unlocked(r, today)
         ]
 
-    # 统计当前已有日程（不含本次要移走的候选任务本身，避免自撞）
     moving_ids = {r.id for r in eligible}
     day_planned: dict[date, int] = {}
     day_fps: dict[date, set[str]] = {}
@@ -1096,8 +777,8 @@ def create_preview(
         day_planned[r.for_date] = day_planned.get(r.for_date, 0) + task_estimated_minutes(r)
         day_fps.setdefault(r.for_date, set()).add(r.fingerprint)
 
-    changes, unresolved_algo, summary, strategy = _deterministic_plan(
-        eligible, body.mode, today, scan_end, prefs, day_planned, day_fps
+    changes, unresolved_algo, summary, strategy = deterministic_plan(
+        eligible, body.mode, today, scan_end, prefs, day_planned, day_fps, task_estimated_minutes
     )
     unresolved = unresolved_pre + unresolved_algo
 
@@ -1195,21 +876,18 @@ def confirm_preview(
     if int(body.expected_version) != int(prefs.version) or int(row.base_version) != int(prefs.version):
         raise AppError("学习安排刚有变化，请重新生成方案", status_code=409, code="PLAN_VERSION_CONFLICT")
 
-    all_changes = _loads_list(row.changes_json)
-    change_map = {str(c.get("change_id")): c for c in all_changes if isinstance(c, dict)}
+    change_map = {str(c.get("change_id")): c for c in _loads_list(row.changes_json) if isinstance(c, dict)}
     if body.selected_change_ids is not None:
         if len(body.selected_change_ids) == 0:
             raise AppError("请至少勾选一项要应用的调整", status_code=422, code="INVALID_PLAN_SELECTION")
-        unknown = [cid for cid in body.selected_change_ids if cid not in change_map]
-        if unknown:
+        if any(cid not in change_map for cid in body.selected_change_ids):
             raise AppError("所选变更项不存在于本份预览中", status_code=422, code="INVALID_PLAN_SELECTION")
         selected = [change_map[cid] for cid in dict.fromkeys(body.selected_change_ids)]
     else:
         selected = list(change_map.values())
 
     boundary = _boundary_hour(prefs)
-    tz_name = prefs.timezone or _DEFAULT_TZ
-    today = study_today(tz_name, boundary)
+    today = study_today(prefs.timezone or _DEFAULT_TZ, boundary)
     applied_tasks: list[DailyTask] = []
     applied_changes: list[dict[str, Any]] = []
     affected: set[str] = set()
@@ -1230,15 +908,10 @@ def confirm_preview(
                 raise AppError("部分任务已不存在，请重新生成方案", status_code=409, code="PLAN_VERSION_CONFLICT")
             if task.status == "completed":
                 raise AppError("部分任务已完成，不能被旧方案覆盖", status_code=409, code="TASK_ALREADY_COMPLETED")
-            _assert_no_duplicate_on_date(
-                db,
-                task,
-                to_date,
-                f"{to_date.isoformat()} 已存在相同任务，请重新生成方案",
-            )
+            _assert_no_duplicate_on_date(db, task, to_date, f"{to_date.isoformat()} 已存在相同任务，请重新生成方案")
             affected.add(task.for_date.isoformat())
             affected.add(to_date.isoformat())
-            if getattr(task, "original_date", None) is None and task.for_date != to_date:
+            if task.original_date is None and task.for_date != to_date:
                 task.original_date = task.for_date
             task.for_date = to_date
             task.status = "pending"
@@ -1248,11 +921,13 @@ def confirm_preview(
             task.defer_reason = str(ch.get("reason") or "")[:500] or None
             tags = ch.get("reason_tags") if isinstance(ch.get("reason_tags"), list) else []
             task.defer_reason_tags_json = json.dumps([str(t) for t in tags if str(t).strip()], ensure_ascii=False)
+            task.updated_at = now
             db.flush()
             applied_tasks.append(task)
             applied_changes.append(ch)
 
         prefs.version = int(prefs.version) + 1
+        prefs.updated_at = now
         row.status = "applied"
         row.resolved_at = now
         receipt: dict[str, Any] = {
@@ -1265,7 +940,7 @@ def confirm_preview(
             "idempotent_replay": False,
         }
         row.applied_receipt_json = json.dumps(receipt, ensure_ascii=False)
-        _invalidate_resolved_reminders(db, today, prefs)
+        _invalidate_resolved_reminders(db, today)
         _save_idempotency(db, endpoint, idempotency_key, req_hash, receipt)
         db.commit()
     except AppError:
@@ -1274,6 +949,7 @@ def confirm_preview(
 
     for task in applied_tasks:
         _enqueue_daily_task(db, task)
+    _enqueue_planning_row(db, "planning_preferences", str(prefs.user_id), prefs)
     _push_tasks_best_effort()
     return receipt
 
@@ -1299,19 +975,25 @@ def reject_preview(db: Session, preview_id: str) -> dict[str, Any]:
     }
 
 
-# ── 主动提醒队列（仅逾期未完成任务）──────────────────────────────
+# ── 主动提醒队列（仅逾期未完成任务 + 真游标分页）─────────────────
 
 
-def _invalidate_resolved_reminders(db: Session, today: date, prefs: PlanningPreferences) -> None:
-    overdue_ids = [
-        r.id
-        for r in db.query(DailyTask).filter(DailyTask.user_id == USER_ID, DailyTask.for_date < today).all()
+def _overdue_unlocked_rows(db: Session, today: date) -> list[DailyTask]:
+    return [
+        r
+        for r in db.query(DailyTask)
+        .filter(DailyTask.user_id == USER_ID, DailyTask.for_date < today)
+        .order_by(DailyTask.for_date.asc(), DailyTask.created_at.asc())
+        .all()
         if _is_overdue_unlocked(r, today)
     ]
-    dedupe_key = f"overdue_rollover:{today.isoformat()}"
+
+
+def _invalidate_resolved_reminders(db: Session, today: date) -> None:
+    overdue_ids = [r.id for r in _overdue_unlocked_rows(db, today)]
     rem = (
         db.query(PlanningReminder)
-        .filter(PlanningReminder.user_id == USER_ID, PlanningReminder.dedupe_key == dedupe_key)
+        .filter(PlanningReminder.user_id == USER_ID, PlanningReminder.dedupe_key == f"overdue_rollover:{today.isoformat()}")
         .first()
     )
     if rem is None:
@@ -1321,24 +1003,35 @@ def _invalidate_resolved_reminders(db: Session, today: date, prefs: PlanningPref
         rem.task_ids_json = "[]"
     else:
         rem.task_ids_json = json.dumps(overdue_ids)
+    rem.updated_at = _utc_now()
 
 
-def get_reminders(db: Session, *, limit: int = 20) -> dict[str, Any]:
-    expire_overdue_tasks(db)
+def _encode_cursor(offset: int) -> str:
+    return base64.urlsafe_b64encode(f"o:{offset}".encode("ascii")).decode("ascii")
+
+
+def _decode_cursor(cursor: Optional[str]) -> int:
+    if not cursor:
+        return 0
+    try:
+        raw = base64.urlsafe_b64decode(cursor.encode("ascii")).decode("ascii")
+        if not raw.startswith("o:"):
+            raise ValueError("bad prefix")
+        value = int(raw[2:])
+        if value < 0:
+            raise ValueError("negative")
+        return value
+    except Exception as exc:
+        raise AppError("无效的提醒分页游标", status_code=400, code="INVALID_CURSOR") from exc
+
+
+def get_reminders(db: Session, *, cursor: Optional[str] = None, limit: int = 20) -> dict[str, Any]:
+    offset = _decode_cursor(cursor)
     prefs = get_or_create_preferences(db)
-    tz_name = prefs.timezone or _DEFAULT_TZ
-    boundary = _boundary_hour(prefs)
-    today = study_today(tz_name, boundary)
+    tz_name, boundary, today = _expire_with_prefs(db, prefs)
     now_utc = _utc_now()
 
-    overdue_rows = [
-        r
-        for r in db.query(DailyTask)
-        .filter(DailyTask.user_id == USER_ID, DailyTask.for_date < today)
-        .order_by(DailyTask.for_date.asc(), DailyTask.created_at.asc())
-        .all()
-        if _is_overdue_unlocked(r, today)
-    ]
+    overdue_rows = _overdue_unlocked_rows(db, today)
     dedupe_key = f"overdue_rollover:{today.isoformat()}"
     rem = (
         db.query(PlanningReminder)
@@ -1350,64 +1043,81 @@ def get_reminders(db: Session, *, limit: int = 20) -> dict[str, Any]:
         if rem is not None and rem.state != "invalidated":
             rem.state = "invalidated"
             rem.task_ids_json = "[]"
+            rem.updated_at = now_utc
             db.commit()
-        return {"items": [], "next_cursor": None, "server_now": _iso_utc(now_utc)}
-
-    task_ids = [r.id for r in overdue_rows]
-    due_local = datetime.combine(today, time(hour=boundary)).replace(tzinfo=_tz_info(tz_name)).astimezone(timezone.utc).replace(tzinfo=None)
-    expires_local = datetime.combine(today + timedelta(days=1), time(hour=boundary)).replace(tzinfo=_tz_info(tz_name)).astimezone(timezone.utc).replace(tzinfo=None)
-    title = f"还有 {len(task_ids)} 项逾期任务可重新安排"
-    message = f"检测到 {len(task_ids)} 项未完成的逾期任务，已为你准备 AI 智能顺延建议。"
-
-    if rem is None:
-        rem = PlanningReminder(
-            id=f"rem_{uuid.uuid4().hex}",
-            user_id=USER_ID,
-            dedupe_key=dedupe_key,
-            kind="overdue_rollover",
-            due_at=due_local,
-            expires_at=expires_local,
-            task_ids_json=json.dumps(task_ids),
-            title=title,
-            message=message,
-            state="pending",
-        )
-        db.add(rem)
-        db.commit()
-        db.refresh(rem)
+            _enqueue_planning_row(db, "planning_reminders", rem.id, rem)
     else:
-        changed = False
-        if _loads_list(rem.task_ids_json) != task_ids:
-            rem.task_ids_json = json.dumps(task_ids)
-            rem.title = title
-            rem.message = message
-            changed = True
-        if rem.state == "invalidated":
-            rem.state = "pending"
-            changed = True
-        if changed:
+        task_ids = [r.id for r in overdue_rows]
+        zone = _tz_info(tz_name)
+        due_local = datetime.combine(today, time(hour=boundary)).replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+        expires_local = datetime.combine(today + timedelta(days=1), time(hour=boundary)).replace(tzinfo=zone).astimezone(timezone.utc).replace(tzinfo=None)
+        title = f"还有 {len(task_ids)} 项逾期任务可重新安排"
+        message = f"检测到 {len(task_ids)} 项未完成的逾期任务，已为你准备 AI 智能顺延建议。"
+        if rem is None:
+            rem = PlanningReminder(
+                id=f"rem_{uuid.uuid4().hex}",
+                user_id=USER_ID,
+                dedupe_key=dedupe_key,
+                kind="overdue_rollover",
+                due_at=due_local,
+                expires_at=expires_local,
+                task_ids_json=json.dumps(task_ids),
+                title=title,
+                message=message,
+                state="pending",
+                updated_at=now_utc,
+            )
+            db.add(rem)
             db.commit()
             db.refresh(rem)
+        else:
+            changed = False
+            if _loads_list(rem.task_ids_json) != task_ids:
+                rem.task_ids_json = json.dumps(task_ids)
+                rem.title = title
+                rem.message = message
+                changed = True
+            if rem.state == "invalidated":
+                rem.state = "pending"
+                changed = True
+            if changed:
+                rem.updated_at = now_utc
+                db.commit()
+                db.refresh(rem)
 
-    visible = rem.state in ("pending", "shown") or (
-        rem.state == "snoozed" and rem.snoozed_until is not None and rem.snoozed_until <= now_utc
-    )
-    items = []
-    if visible and limit > 0:
-        items.append(
-            {
-                "id": rem.id,
-                "kind": rem.kind,
-                "dedupe_key": rem.dedupe_key,
-                "due_at": _iso_utc(rem.due_at),
-                "preview_id": rem.preview_id,
-                "task_ids": task_ids,
-                "title": rem.title,
-                "message": rem.message,
-                "expires_at": _iso_utc(rem.expires_at),
-            }
+    all_active = [
+        r
+        for r in db.query(PlanningReminder)
+        .filter(PlanningReminder.user_id == USER_ID)
+        .order_by(PlanningReminder.due_at.asc(), PlanningReminder.id.asc())
+        .all()
+        if (
+            (r.state in ("pending", "shown") or (r.state == "snoozed" and r.snoozed_until is not None and r.snoozed_until <= now_utc))
+            and (r.expires_at is None or r.expires_at > now_utc)
+            and _loads_list(r.task_ids_json)
         )
-    return {"items": items, "next_cursor": None, "server_now": _iso_utc(now_utc)}
+    ]
+    page = all_active[offset : offset + max(1, limit)]
+    next_cursor = _encode_cursor(offset + len(page)) if offset + len(page) < len(all_active) else None
+
+    return {
+        "items": [
+            {
+                "id": r.id,
+                "kind": r.kind,
+                "dedupe_key": r.dedupe_key,
+                "due_at": _iso_utc(r.due_at),
+                "preview_id": r.preview_id,
+                "task_ids": [str(x) for x in _loads_list(r.task_ids_json)],
+                "title": r.title,
+                "message": r.message,
+                "expires_at": _iso_utc(r.expires_at),
+            }
+            for r in page
+        ],
+        "next_cursor": next_cursor,
+        "server_now": _iso_utc(now_utc),
+    }
 
 
 def ack_reminder(db: Session, reminder_id: str, body: AckReminderIn) -> dict[str, Any]:
@@ -1418,7 +1128,6 @@ def ack_reminder(db: Session, reminder_id: str, body: AckReminderIn) -> dict[str
     )
     if rem is None:
         raise AppError("找不到这条提醒", status_code=404, code="REMINDER_NOT_FOUND")
-    # 幂等：已被 dismissed 后不再降级回 shown
     if body.action == "shown" and rem.state == "dismissed":
         return {"id": rem.id, "state": rem.state}
     rem.state = body.action
@@ -1427,6 +1136,8 @@ def ack_reminder(db: Session, reminder_id: str, body: AckReminderIn) -> dict[str
         rem.snoozed_until = sn.astimezone(timezone.utc).replace(tzinfo=None) if sn.tzinfo else sn
     else:
         rem.snoozed_until = None
+    rem.updated_at = _utc_now()
     db.commit()
     db.refresh(rem)
+    _enqueue_planning_row(db, "planning_reminders", rem.id, rem)
     return {"id": rem.id, "state": rem.state}
