@@ -276,6 +276,11 @@ export function RescheduleFlow({
         {preview.changes.length > 0 ? `已选 ${selected.length} / ${preview.changes.length} 项` : ""}
       </span>
       <div className="flex flex-wrap items-center justify-end gap-2">
+        {onCalendar && modeRef.current !== "move_to_today" && (
+          <Button variant="secondary" size="sm" disabled={busy || unavailable || noEligibleTasks} onClick={() => start("move_to_today")}>
+            并入今天一起做
+          </Button>
+        )}
         {onCalendar && (
           <Button variant="ghost" size="sm" disabled={busy} onClick={() => close(onCalendar)}>
             去日历自己调
@@ -292,15 +297,29 @@ export function RescheduleFlow({
       </div>
     </div>
   ) : autoPreview ? (
-    <div className="flex items-center justify-end gap-2">
-      <Button variant="ghost" size="sm" disabled={busy} onClick={() => close()}>
-        关闭
-      </Button>
-      {!busy && !unavailable && !noEligibleTasks && (
-        <Button size="sm" onClick={() => start("reschedule")}>
-          重试
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-1">
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => close()}>
+          {onCalendar ? "今天先不用提醒" : "关闭"}
         </Button>
-      )}
+        {onCalendar && (
+          <Button variant="ghost" size="sm" disabled={busy} onClick={() => close(onCalendar)}>
+            去日历自己调
+          </Button>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center justify-end gap-2">
+        {onCalendar && !busy && !unavailable && !noEligibleTasks && (
+          <Button variant="secondary" size="sm" onClick={() => start("move_to_today")}>
+            并入今天一起做
+          </Button>
+        )}
+        {!busy && !unavailable && !noEligibleTasks && (
+          <Button size="sm" onClick={() => start("reschedule")}>
+            重试
+          </Button>
+        )}
+      </div>
     </div>
   ) : (
     <div className="flex flex-wrap items-center justify-between gap-2">

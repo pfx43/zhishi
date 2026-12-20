@@ -8,6 +8,8 @@ from sqlalchemy.orm import Session
 from ..core.database import get_db
 from ..schemas.task import GoalOut, GoalUpdate, RestoreTaskOut, TaskHistoryOut, TodayTasksOut
 from ..services.task import (
+    _today,
+    action_for,
     ensure_today_tasks,
     evaluate,
     get_active_goal,
@@ -56,43 +58,60 @@ def put_goal(body: GoalUpdate, db: Session = Depends(get_db)):
         )
     except Exception:  # noqa: BLE001 - 推送失败不影响本地保存
         pass
+    try:
+        from ..services.planning_scheduler import trigger_future_plan_async
+
+        trigger_future_plan_async(days_ahead=7, force=True)
+    except Exception:  # noqa: BLE001 - 未来排程触发失败不影响目标保存
+        pass
     return goal_out(row)
+
+
+def _cloud_task_out(t: dict, fallback_goal_id: str | None = None) -> dict:
+    from datetime import date as _date
+
+    raw_date = str(t.get("for_date") or "")[:10]
+    try:
+        for_date = _date.fromisoformat(raw_date)
+    except ValueError:
+        for_date = _today()
+    kind = t.get("kind") or "learn"
+    return {
+        "id": t.get("id"),
+        "goal_id": t.get("goal_id") or fallback_goal_id,
+        "for_date": for_date,
+        "title": t.get("title") or "",
+        "description": t.get("description"),
+        "kind": kind,
+        "payload": t.get("payload") if isinstance(t.get("payload"), dict) else {},
+        "checker": t.get("checker") or "",
+        "status": t.get("status") or "pending",
+        "href": t.get("href"),
+        "action": t.get("action") or action_for(kind),
+        "due_at": t.get("due_at"),
+        "completed_at": t.get("completed_at"),
+        "expired_at": t.get("expired_at"),
+    }
 
 
 @router.get("/tasks/today", response_model=TodayTasksOut)
 def get_today(db: Session = Depends(get_db)):
-    # 读侧走远端：任务以云端为准（客户端生成后上传的那份）
-    from datetime import date as _date
-
+    # 读侧走远端：任务以云端为准（统一 04:00 换日口径）
     from ..services import cloud_read
 
-    cloud_tasks = cloud_read.list_tasks(db, _date.today().isoformat())
+    today_str = _today().isoformat()
+    cloud_tasks = cloud_read.list_tasks(db, today_str)
     if cloud_tasks is not None:
         goal = cloud_read.get_goal(db)
-        pending = [t for t in cloud_tasks if t.get("status") == "pending"]
-        items = [
-            {
-                "id": t.get("id"),
-                "goal_id": goal["id"] if goal else None,
-                "for_date": t.get("for_date"),
-                "title": t.get("title") or "",
-                "description": t.get("description"),
-                "kind": t.get("kind") or "learn",
-                "status": t.get("status") or "pending",
-                "href": t.get("href"),
-                "payload_json": "{}",
-                "checker": "",
-                "fingerprint": t.get("id"),
-                "completed_at": t.get("completed_at"),
-            }
-            for t in cloud_tasks
-        ]
+        goal_id = goal["id"] if isinstance(goal, dict) else None
+        items = [_cloud_task_out(t, goal_id) for t in cloud_tasks]
+        pending = [t for t in items if t["status"] == "pending"]
         return {
             "goal": goal,
             "tasks": items,
             "pending_count": len(pending),
-            "expired_count": len([t for t in cloud_tasks if t.get("status") == "expired"]),
-            "day_complete": bool(cloud_tasks) and not pending,
+            "expired_count": len([t for t in items if t["status"] == "expired"]),
+            "day_complete": bool(items) and not pending,
             "refill_pending": False,
             "completed_tasks": None,
         }
@@ -102,12 +121,10 @@ def get_today(db: Session = Depends(get_db)):
 
 @router.post("/tasks/today/ensure", response_model=TodayTasksOut)
 def ensure_today(db: Session = Depends(get_db)):
-    # 首页 ensure 也必须先采用云端当天任务，不能每端各自生成一套。
-    from datetime import date as _date
-
+    # 首页 ensure 也必须先采用云端当天任务（统一 04:00 换日口径），不能每端各自生成一套。
     from ..services import cloud_read
 
-    cloud_tasks = cloud_read.list_tasks(db, _date.today().isoformat())
+    cloud_tasks = cloud_read.list_tasks(db, _today().isoformat())
     if cloud_tasks:
         return get_today(db)
     evaluate(db)
@@ -119,6 +136,14 @@ def ensure_today(db: Session = Depends(get_db)):
 
         push_tasks(db, _access_token(db))
     except Exception:  # noqa: BLE001 - 推送失败不影响本地生成
+        pass
+    try:
+        from ..services import planning as planning_service
+        from ..services.planning_scheduler import trigger_future_plan_async
+
+        if planning_service.future_window_empty(db, days_ahead=7):
+            trigger_future_plan_async(days_ahead=7)
+    except Exception:  # noqa: BLE001
         pass
     return today_bundle(db)
 
@@ -132,7 +157,7 @@ def get_history(days: int = Query(60, ge=1, le=180), db: Session = Depends(get_d
     cloud_tasks = cloud_read.list_tasks(db)
     if cloud_tasks is None:
         return history_bundle(db, days=days)
-    cutoff = _date.today() - timedelta(days=days - 1)
+    cutoff = _today() - timedelta(days=days - 1)
     items = []
     for t in cloud_tasks:
         raw_date = str(t.get("for_date") or "")[:10]
@@ -142,22 +167,7 @@ def get_history(days: int = Query(60, ge=1, le=180), db: Session = Depends(get_d
             continue
         if task_date < cutoff:
             continue
-        items.append({
-            "id": t.get("id"),
-            "goal_id": t.get("goal_id"),
-            "for_date": task_date,
-            "title": t.get("title") or "",
-            "description": t.get("description"),
-            "kind": t.get("kind") or "learn",
-            "payload": t.get("payload") or {},
-            "checker": t.get("checker") or "",
-            "status": t.get("status") or "pending",
-            "href": t.get("href"),
-            "action": t.get("action") or "去完成",
-            "due_at": t.get("due_at"),
-            "completed_at": t.get("completed_at"),
-            "expired_at": t.get("expired_at"),
-        })
+        items.append(_cloud_task_out(t))
     items.sort(key=lambda item: item["for_date"], reverse=True)
     return {"tasks": items, "completed_tasks": None}
 

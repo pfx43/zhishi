@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Date, DateTime, Integer, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, Integer, String, Text, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..core.database import Base
@@ -79,4 +79,13 @@ class DailyTask(Base):
     completed_at: Mapped[datetime | None] = mapped_column(DateTime)
     expired_at: Mapped[datetime | None] = mapped_column(DateTime)
     evidence_json: Mapped[str | None] = mapped_column(Text)
+    # 动态排期扩展列（旧库经 _sync_sqlite_schema 自动补列，默认值保证无痛升级）
+    stage_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    original_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    estimated_minutes: Mapped[int] = mapped_column(Integer, default=20)
+    locked: Mapped[bool] = mapped_column(Boolean, default=False)
+    adjustment_source: Mapped[str] = mapped_column(String(32), default="none")
+    defer_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    defer_reason_tags_json: Mapped[str] = mapped_column(Text, default="[]")
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True, default=_now, onupdate=_now)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=_now)

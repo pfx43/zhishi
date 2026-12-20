@@ -82,9 +82,12 @@ def _pick_questions(db: Session, weak_tags: list[dict], limit: int = 10) -> list
 
 @router.post("/training/targeted/start", response_model=l_schemas.TargetedTrainingResult)
 def start_targeted(body: l_schemas.TargetedTrainingStart, db: Session = Depends(get_db)):
-    # 已有活跃训练会话则复用
+    # 已有活跃训练会话则复用（按 report_id 隔离，避免跨报告串会话）
     if not body.force_new:
-        active = db.query(TrainingPlan).filter(TrainingPlan.quiz_session_id.isnot(None)).first()
+        q = db.query(TrainingPlan).filter(TrainingPlan.quiz_session_id.isnot(None))
+        if body.report_id:
+            q = q.filter(TrainingPlan.report_id == body.report_id)
+        active = q.order_by(TrainingPlan.created_at.desc()).first()
         if active and active.quiz_session_id:
             sess = db.get(QuizSession, active.quiz_session_id)
             if sess and sess.status == "active":

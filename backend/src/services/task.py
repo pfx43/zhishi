@@ -952,6 +952,32 @@ def complete_learn_task_by_tina(
     return True, f"已标记完成：「{row.title}」。{extra}".strip()
 
 
+def estimate_task_minutes_from_payload(kind: str, payload: dict[str, Any] | None = None) -> int:
+    """按任务类型和题量/页数/章数估算所需分钟数（供任务落库与排期负荷共用）。"""
+    data = payload or {}
+    raw_need = (
+        data.get("need")
+        or len(data.get("question_ids") or [])
+        or len(data.get("page_numbers") or [])
+        or len(data.get("chapter_ids") or [])
+        or 1
+    )
+    try:
+        need = max(1, int(raw_need))
+    except (TypeError, ValueError):
+        need = 1
+    kind_key = (kind or "").strip().lower()
+    if kind_key == "quiz":
+        return max(10, min(60, need * 2))
+    if kind_key == "generate":
+        return max(10, min(45, need * 3))
+    if kind_key == "learn":
+        return max(15, min(60, need * 15))
+    if kind_key == "upload":
+        return 10
+    return 20
+
+
 def _add_task(
     db: Session,
     *,
@@ -961,26 +987,30 @@ def _add_task(
     title: str,
     description: str,
     payload: dict[str, Any],
+    target_date: Optional[date] = None,
+    skip_limit_check: bool = False,
+    estimated_minutes: Optional[int] = None,
 ) -> Optional[DailyTask]:
-    if task_assign_blocked_reason(db):
+    if not skip_limit_check and task_assign_blocked_reason(db):
         return None
-    today = _today()
+    for_date = target_date or _today()
     fp = fingerprint(checker, payload)
     exists = (
         db.query(DailyTask)
         .filter(
             DailyTask.user_id == USER_ID,
-            DailyTask.for_date == today,
+            DailyTask.for_date == for_date,
             DailyTask.fingerprint == fp,
         )
         .first()
     )
     if exists:
         return None
+    est = int(estimated_minutes) if (estimated_minutes is not None and estimated_minutes > 0) else estimate_task_minutes_from_payload(kind, payload)
     row = DailyTask(
         user_id=USER_ID,
         goal_id=goal_id,
-        for_date=today,
+        for_date=for_date,
         title=title,
         description=description,
         kind=kind,
@@ -989,7 +1019,8 @@ def _add_task(
         fingerprint=fp,
         status="pending",
         href=href_for(kind, payload),
-        due_at=_due_at(today),
+        due_at=_due_at(for_date),
+        estimated_minutes=est,
     )
     db.add(row)
     db.commit()

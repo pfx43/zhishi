@@ -264,12 +264,13 @@ class QuizService:
             if not ids:
                 return []
 
-        if filter_mode in ("wrong", "unknown", "undone", "done") and scope_doc_ids:
-            refs = (
-                db.query(QuestionRef)
-                .filter(QuestionRef.document_id.in_(scope_doc_ids))
-                .all()
-            )
+        if filter_mode in ("wrong", "unknown", "wrong_or_unknown", "undone", "done"):
+            ref_q = db.query(QuestionRef)
+            if scope_doc_ids:
+                ref_q = ref_q.filter(QuestionRef.document_id.in_(scope_doc_ids))
+            else:
+                ref_q = ref_q.filter(QuestionRef.question_id.in_(ids))
+            refs = ref_q.all()
             # 同题跨文档：取 attempt 最高的 ref 作为状态
             ref_map: dict[str, QuestionRef] = {}
             for r in refs:
@@ -286,6 +287,8 @@ class QuizService:
                 elif filter_mode == "wrong" and ref and ref.last_status == "wrong":
                     filtered.append(qid)
                 elif filter_mode == "unknown" and ref and ref.last_status == "unknown":
+                    filtered.append(qid)
+                elif filter_mode == "wrong_or_unknown" and ref and ref.last_status in ("wrong", "unknown"):
                     filtered.append(qid)
             ids = filtered
 

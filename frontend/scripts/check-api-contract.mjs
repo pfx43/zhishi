@@ -25,13 +25,8 @@ if (discovery.status !== 0) {
 }
 const routes = new Set(JSON.parse(discovery.stdout).map(([method, path]) => key(method, path)))
 
-// Dynamic Study Calendar GitHub issue, staged frontend contract. Keep this
-// list method-specific so a typo or an unreviewed new endpoint fails the gate.
-const planned = new Set([
-  "GET /plan", "GET /preferences", "PUT /preferences", "PATCH /tasks/{param}",
-  "POST /preview", "GET /preview/{param}", "POST /preview/{param}/confirm",
-  "POST /preview/{param}/reject", "GET /reminders", "POST /reminders/{param}/ack",
-].map((item) => item.replace(" /", " /api/v1/planning/")))
+// Dynamic Study Calendar routes are now implemented by backend/src/api/planning.py.
+const planned = new Set()
 // The English plugin and C2 host register these only while the plugin is enabled.
 const dynamic = new Set([
   "GET /dict", "POST /words/add", "GET /decks", "POST /decks", "GET /review/settings",

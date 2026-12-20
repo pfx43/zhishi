@@ -151,6 +151,7 @@ test("1. 登录、完成引导并恢复今日会话", async ({ page, request, di
   await expect(page).toHaveURL(/\/login/)
   await page.getByPlaceholder("邮箱").fill("learner@example.test")
   await page.getByPlaceholder("密码").fill("preview-password")
+  await page.getByPlaceholder("请输入图中字符（区分大小写）").fill("AbCdE")
   const logo = { origin: appOrigin, method: "GET", pathname: "/logo.png" }
   await diagnostics.navigate([logo], async () => {
     await page.getByRole("button", { name: "登录", exact: true }).click()
@@ -211,12 +212,11 @@ test("2. Tina 流式对话、旧链接和伴读栏位置", async ({ page, reques
 
 test("3. 晨间顺延、冲突后再确认、锁定及规划降级", async ({ page, request, diagnostics, isMobile }) => {
   await configure(request, { triggerConflictOnce: true, seedSecondOverdue: true })
+  const previewPath = /^\/api\/v1\/planning\/preview$/
+  const firstPreview = waitForApi(page, previewPath, "POST")
   await page.goto("/", { waitUntil: "networkidle" })
   const dialog = page.getByRole("dialog", { name: /还有 2 项可以重新安排/ })
-  const previewPath = /^\/api\/v1\/planning\/preview$/
   const planUrl = `${mock}/api/v1/planning/plan?from=${yday}&to=${tomorrow}`
-  const firstPreview = waitForApi(page, previewPath, "POST")
-  await dialog.getByRole("button", { name: "看看智能顺延方案" }).click()
   const first = await (await firstPreview).json()
   await expect(dialog.getByText("先保留固定任务，再把逾期练习放进宽裕的复习日。")).toBeVisible()
   await expect(dialog.getByText("留出缓冲").first()).toBeVisible()
@@ -281,10 +281,9 @@ test("3. 晨间顺延、冲突后再确认、锁定及规划降级", async ({ pa
       if (key.startsWith("zhujian.rolloverDismissed.")) localStorage.removeItem(key)
     }
   })
+  const dismissPreview = waitForApi(page, previewPath, "POST")
   await diagnostics.navigate(planningReads, () => page.goto("/", { waitUntil: "networkidle" }))
   await expect(remaining).toBeVisible()
-  const dismissPreview = waitForApi(page, previewPath, "POST")
-  await remaining.getByRole("button", { name: "看看智能顺延方案" }).click()
   const draft = await (await dismissPreview).json()
   const reject = waitForApi(page, new RegExp(`/planning/preview/${draft.id}/reject$`), "POST")
   const ack = page.waitForResponse((response) => matches(response.request(), api("POST", "/planning/reminders/morning-1/ack"))

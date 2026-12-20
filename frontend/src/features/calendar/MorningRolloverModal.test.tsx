@@ -39,14 +39,13 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); fetchMock.mockReset(); vi.unstubAllGlobals(); vi.useRealTimers() })
 
-it("explains the preview, applies only checked changes, and refreshes today's tasks", async () => {
+it("auto-previews the AI rationale, applies only checked changes, and refreshes today's tasks", async () => {
   const user = userEvent.setup()
   const refreshed = vi.fn()
   window.addEventListener(TASKS_EVENT, refreshed, { once: true })
   open()
   expect(await screen.findByRole("dialog", { name: title })).toBeInTheDocument()
-  expect(screen.getByText(/共约 40 分钟。今天原本已有 50 分钟安排/)).toBeInTheDocument()
-  await user.click(screen.getByRole("button", { name: "看看智能顺延方案" }))
+  // autoPreview 打开即拉取智能顺延方案与三层理由（不展示今日任务清单）
   expect(await screen.findByText("优先利用缓冲日")).toBeInTheDocument()
   expect(screen.getByText("保留今日节奏")).toBeInTheDocument()
   expect(screen.getAllByText("负荷最轻")).toHaveLength(2)
@@ -65,6 +64,7 @@ it("explains the preview, applies only checked changes, and refreshes today's ta
 it("acknowledges shown and dismissed and stays closed on remount", async () => {
   const user = userEvent.setup()
   const view = open()
+  await screen.findByText("优先利用缓冲日")
   await user.click(await screen.findByRole("button", { name: "今天先不用提醒" }))
   expect(Object.keys(localStorage).some((key) => key.startsWith("zhujian.rolloverDismissed.") && key.includes(`morning-${account}`) && key.includes(today))).toBe(true)
   for (const action of ["shown", "dismissed"]) {
@@ -105,8 +105,8 @@ it.each([[409, "PLAN_VERSION_CONFLICT", /学习安排刚有变化/], [410, "PREV
     })
     const user = userEvent.setup()
     open()
-    await user.click(await screen.findByRole("button", { name: "看看智能顺延方案" }))
-    await user.click(await screen.findByRole("checkbox", { name: "学习 b" }))
+    expect(await screen.findByText("优先利用缓冲日")).toBeInTheDocument()
+    await user.click(screen.getByRole("checkbox", { name: "学习 b" }))
     await user.click(screen.getByRole("button", { name: "就按这个安排" }))
     expect(await screen.findByText(message)).toBeInTheDocument()
     expect(screen.getByText("重新核对后的排期")).toBeInTheDocument()
@@ -136,18 +136,18 @@ it("uses the native BottomSheet below 768px", async () => {
   open()
   const sheet = await screen.findByRole("dialog", { name: title })
   expect(sheet).toHaveClass("bottom-sheet")
-  expect(sheet).toHaveAccessibleDescription(/共约 40 分钟/)
+  await waitFor(() => expect(sheet).toHaveAccessibleDescription(/优先利用缓冲日/))
 })
 
 it("previews merging into today before sending a confirmation", async () => {
   open()
+  await screen.findByText("优先利用缓冲日")
   fireEvent.click(await screen.findByRole("button", { name: "并入今天一起做" }))
-  const confirm = await screen.findByRole("button", { name: "就按这个安排" })
-  expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/preview$/), expect.objectContaining({
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringMatching(/\/preview$/), expect.objectContaining({
     body: expect.stringContaining('"mode":"move_to_today"'),
-  }))
+  })))
   expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/confirm"))).toBe(false)
-  fireEvent.click(confirm)
+  fireEvent.click(await screen.findByRole("button", { name: "就按这个安排" }))
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/confirm"))).toBe(true))
 })
 
@@ -233,7 +233,7 @@ it("drops the confirmation callback after its flow unmounts", async () => {
   fetchMock.mockImplementation((url, init) => String(url).endsWith("/confirm")
     ? new Promise((resolve) => { finish = resolve }) : base(url, init))
   const view = open()
-  fireEvent.click(await screen.findByRole("button", { name: "看看智能顺延方案" }))
+  await screen.findByText("优先利用缓冲日")
   fireEvent.click(await screen.findByRole("button", { name: "就按这个安排" }))
   view.unmount()
   await act(async () => finish(Response.json({ preview_id: "p1", status: "applied", version: 13 })))

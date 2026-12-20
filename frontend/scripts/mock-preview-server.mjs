@@ -201,8 +201,10 @@ const login = ({ body }) => {
   { "Set-Cookie": "zhujian_mock=1; Path=/; HttpOnly; SameSite=Lax" })
 }
 get("/auth/status", ({ req }) => ({ configured: true, authenticated: authenticated(req), username: authenticated(req) ? account : null }))
+get("/auth/captcha", ({ query }) => ({ captcha_id: "mock-cap", image_data_url: "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMjAiIGhlaWdodD0iNDAiPjwvc3ZnPg==", expires_in: 300, scene: query.get("scene") || "login", case_sensitive: true, length: 5 }))
 get("/auth/zhixu/status", ({ req }) => ({ configured: true, base_url: "https://preview.example.test", logged_in: state.tcnMode !== "logged_out" && authenticated(req), email: state.tcnMode !== "logged_out" && authenticated(req) ? account : null }))
 for (const path of ["/auth/login", "/auth/setup", "/auth/zhixu/login", "/auth/zhixu/device-session"]) post(path, login)
+post("/activity/heartbeat", () => ok)
 post("/auth/logout", () => {
   state.authenticated = false
   return response(200, ok, { "Set-Cookie": "zhujian_mock=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax" })

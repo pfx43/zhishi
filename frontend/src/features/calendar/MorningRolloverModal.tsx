@@ -158,6 +158,7 @@ function RolloverSession({ api, account }: { api: PlanningApi; account: string }
 
   return <RescheduleFlow key={reminder.key} open={open} api={api} scope={scopeFor(reminder.plan)}
     refreshScope={async () => scopeFor(await api.getPlan(from, to))} onClose={dismiss} onCalendar={() => navigate(`/calendar?date=${today}`)}
+    autoPreview
     title={`还有 ${tasks.length} 项可以重新安排`} description={description}
   >
     <ul className="divide-y divide-line-light border-t border-line-light">
