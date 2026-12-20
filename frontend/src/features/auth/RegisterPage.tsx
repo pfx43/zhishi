@@ -10,6 +10,7 @@ import { useAuth } from "@/context/AuthContext"
 import { AppLogo } from "@/components/layout/AppLogo"
 import { hasFullWidthChars, PasswordField } from "./PasswordField"
 import { RegisterCaptcha, type CaptchaValue } from "./RegisterCaptcha"
+import { HumanCaptcha, type HumanCaptchaValue } from "./HumanCaptcha"
 import {
   AUTH_BUTTON_CLASS,
   AUTH_INPUT_CLASS,
@@ -47,6 +48,9 @@ export function RegisterPage() {
   const [captchaValue, setCaptchaValue] = useState<CaptchaValue>({})
   /** 递增即让验证码控件重置（注册失败换一张，防重放） */
   const [captchaReset, setCaptchaReset] = useState(0)
+  /** 本地图形人机验证（始终要求，与云端 register-policy 的 captcha 相互独立） */
+  const [humanCaptcha, setHumanCaptcha] = useState<HumanCaptchaValue>({ id: "", answer: "" })
+  const [humanCaptchaReset, setHumanCaptchaReset] = useState(0)
 
   // 倒计时：每秒减一，归零后按钮恢复可点
   useEffect(() => {
@@ -115,6 +119,10 @@ export function RegisterPage() {
     // 服务端会以 422 ADULT_CONFIRM_REQUIRED 拒绝，前端先拦一次，省一次请求
     if (!adult) return setError("请先确认已年满 18 周岁")
 
+    if (!humanCaptcha.id || !humanCaptcha.answer.trim()) {
+      return setError("请先完成人机验证（输入图中字符）")
+    }
+
     // 人机校验：云端要求就必须过（BUG-20261210-01），不在前端做任何「跳过」
     const captchaCfg = policy?.captcha
     const provider = (captchaCfg?.provider || "").toLowerCase()
@@ -128,8 +136,9 @@ export function RegisterPage() {
     }
 
     setBusy(true)
+    let registered: { login_ticket?: string } = {}
     try {
-      await authApi.zhixuRegister({
+      registered = await authApi.zhixuRegister({
         email: mail,
         password,
         verification_code: verificationCode,
@@ -139,6 +148,8 @@ export function RegisterPage() {
         captcha_token: captchaValue.token,
         captcha_id: captchaValue.id,
         captcha_answer: captchaValue.answer,
+        human_captcha_id: humanCaptcha.id,
+        human_captcha_answer: humanCaptcha.answer.trim(),
       })
     } catch (err) {
       setError(humanizeError(err, { context: "auth" }).message)
@@ -147,13 +158,20 @@ export function RegisterPage() {
         setCaptchaValue({})
         setCaptchaReset((n) => n + 1)
       }
+      setHumanCaptcha({ id: "", answer: "" })
+      setHumanCaptchaReset((n) => n + 1)
       setBusy(false)
       return
     }
 
     // 注册成功 → 自动登录（后端建立本地会话）→ 回首页
     try {
-      await authApi.zhixuLogin({ username: mail, password })
+      const loginPayload: { username: string; password: string; login_ticket?: string } = {
+        username: mail,
+        password,
+      }
+      if (registered?.login_ticket) loginPayload.login_ticket = registered.login_ticket
+      await authApi.zhixuLogin(loginPayload)
       const phase = await refreshAuth()
       if (phase === "authed") {
         toast.success("注册成功，已自动登录")
@@ -253,6 +271,8 @@ export function RegisterPage() {
             enterKeyHint="go"
           />
 
+          <HumanCaptcha scene="register" onChange={setHumanCaptcha} resetKey={humanCaptchaReset} />
+
           <RegisterCaptcha
             captcha={policy?.captcha}
             onChange={setCaptchaValue}
@@ -280,7 +300,7 @@ export function RegisterPage() {
                 onClick={(event) => event.stopPropagation()}
                 className="mx-0.5 font-medium text-sea underline-offset-2 hover:underline"
               >
-                《用户协议》
+                《竹渐用户服务协议》
               </Link>
               与
               <Link
@@ -288,7 +308,7 @@ export function RegisterPage() {
                 onClick={(event) => event.stopPropagation()}
                 className="mx-0.5 font-medium text-sea underline-offset-2 hover:underline"
               >
-                《隐私政策》
+                《竹渐隐私政策》
               </Link>
               。
               {BRAND_CONFIG.name}只保存与学习相关的数据。

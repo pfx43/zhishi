@@ -1132,6 +1132,7 @@ export function SettingsPage() {
 }
 
 function CloudAccountRows() {
+  const navigate = useNavigate()
   const [pointsDescription, setPointsDescription] = useState<string | null>()
   const [storage, setStorage] = useState<Awaited<ReturnType<typeof authApi.storage>> | null>()
   const [storageOpen, setStorageOpen] = useState(false)
@@ -1176,7 +1177,17 @@ function CloudAccountRows() {
         icon={Coins}
         title="积分余额"
         desc={pointsDescription === undefined ? "加载中…" : pointsDescription ?? "积分信息不可用"}
-        control={null}
+        control={
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            className="max-md:min-h-11 max-md:min-w-11"
+            onClick={() => navigate("/points")}
+          >
+            做任务领积分
+          </Button>
+        }
       />
       <SettingsRow
         icon={HardDrive}

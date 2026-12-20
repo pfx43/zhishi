@@ -41,6 +41,7 @@ import { ExamPaperDetailPage, ExamPaperOverviewPage } from "@/features/exam-pape
 import { DialogueFirstPage } from "@/features/dialogue/DialogueFirstPage"
 import { LibraryHubPage } from "@/features/library/LibraryHubPage"
 import { PracticeHubPage } from "@/features/practice/PracticeHubPage"
+import { PointsPage } from "@/features/points/PointsPage"
 
 const DevDesignSystemPage = import.meta.env.DEV
   ? lazy(() => import("@/features/dev-showcase/DesignSystemPage"))
@@ -189,6 +190,7 @@ export function AppRoutes() {
           <Route path="/analytics/report/:reportId" element={<LearningReportPage />} />
           <Route path="/training/targeted/*" element={<TargetedTrainingPage />} />
           <Route path="/profile" element={<ProfilePage />} />
+          <Route path="/points" element={<PointsPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/settings/prompts/:category?/:name?" element={<PromptsPage />} />
           {/* 插件是独立一级页面 */}
