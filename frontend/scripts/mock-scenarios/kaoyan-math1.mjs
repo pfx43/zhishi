@@ -504,6 +504,34 @@ export function kaoyanGraphs(state, now) {
   })
   const edges = rows.flatMap(([name, , before]) => before.map((pre) => ({ source: id(pre), target: id(name) })))
   const focusNode = nodes.find((n) => n.name === (state.lhopitalMastered ? "等价无穷小替换" : "洛必达法则"))
+
+  const laDomain = "linear_algebra"
+  const laRows = [
+    ["行列式计算与性质", 0.88, [], 5, 0, 0, false],
+    ["矩阵与初等变换", 0.81, ["行列式计算与性质"], 4, 1, 0, false],
+    ["向量组线性相关性", 0.52, ["矩阵与初等变换"], 2, 3, 0, false],
+    ["线性方程组解的结构", 0.66, ["矩阵与初等变换", "向量组线性相关性"], 2, 1, 0, false],
+    ["特征值与特征向量", 0.78, ["行列式计算与性质", "线性方程组解的结构"], 4, 1, 0, true],
+    ["相似对角化判定", null, ["特征值与特征向量"], 0, 0, 0, false],
+    ["二次型标准形与正定性", null, ["相似对角化判定"], 0, 0, 0, false],
+  ]
+  const laId = (name) => `${laDomain}:${name}`
+  const laNodes = laRows.map(([name, score, , correct, wrong, unknown, familiar]) => {
+    const mastery = empty ? null : score
+    const visited = mastery !== null
+    const status = !visited ? "unseen" : familiar ? "familiar" : mastery >= 0.7 ? "mastered" : mastery < 0.6 ? "risk" : "verify"
+    return {
+      id: laId(name), name, mastery, visited, status,
+      confidence: visited ? 0.74 : 0,
+      attempts: visited ? correct + wrong + unknown : 0,
+      correct: visited ? correct : 0,
+      wrong: visited ? wrong : 0,
+      unknown: visited ? unknown : 0,
+    }
+  })
+  const laEdges = laRows.flatMap(([name, , before]) => before.map((pre) => ({ source: laId(pre), target: laId(name) })))
+  const laFocus = laNodes.find((n) => n.name === "向量组线性相关性")
+
   return [
     {
       domain,
@@ -513,6 +541,16 @@ export function kaoyanGraphs(state, now) {
       edges,
       next_nodes: focusNode?.visited
         ? [{ id: focusNode.id, name: focusNode.name, mastery: focusNode.mastery, reason: state.lhopitalMastered ? "洛必达断点已回补，建议乘胜巩固替换边界" : "前置断点：泰勒与中值定理依赖洛必达条件判断", kind: "prereq" }]
+        : [],
+    },
+    {
+      domain: laDomain,
+      domain_label: "线性代数（数一）",
+      updated_at: now,
+      nodes: laNodes,
+      edges: laEdges,
+      next_nodes: laFocus?.visited
+        ? [{ id: laFocus.id, name: laFocus.name, mastery: laFocus.mastery, reason: "前置断点：线性方程组与特征值依赖向量组线性相关性", kind: "prereq" }]
         : [],
     },
   ]

@@ -849,6 +849,9 @@ get("/plugins/tcn/footprint-graph", ({ query }) => {
   const crossSeeds = [
     { source: "higher_math:极限概念", target: "discrete_math:集合运算", kind: "cross", weight: 0.85 },
     { source: "higher_math:函数的连续性", target: "discrete_math:二元关系", kind: "cross", weight: 0.78 },
+    { source: "higher_math:初等函数与性质", target: "linear_algebra:矩阵与初等变换", kind: "cross", weight: 0.82 },
+    { source: "higher_math:导数概念", target: "linear_algebra:线性方程组解的结构", kind: "cross", weight: 0.76 },
+    { source: "higher_math:泰勒公式", target: "linear_algebra:特征值与特征向量", kind: "cross", weight: 0.84 },
   ]
   const rawCrossEdges = includeCross && !domainFilter ? crossSeeds : []
   const includedIds = new Set(visitedIds)
