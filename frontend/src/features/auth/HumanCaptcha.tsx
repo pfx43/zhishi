@@ -11,7 +11,7 @@ export interface HumanCaptchaValue {
 }
 
 interface Props {
-  scene: "login" | "register"
+  scene: "login" | "register" | "send_code"
   onChange: (value: HumanCaptchaValue) => void
   /** 递增即刷新一张新图（提交失败后旧码已作废） */
   resetKey?: number

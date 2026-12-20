@@ -30,6 +30,9 @@ class _FakeZhixuClient:
     async def issue_gateway_key(self, token, device_id, last_timestamp=""):
         raise RuntimeError("no gateway")
 
+    async def send_verification(self, email):
+        return {"sent": True, "email": email}
+
     async def request(self, method, path, **kwargs):
         return {"ok": True}
 
@@ -150,3 +153,71 @@ def test_register_requires_captcha_and_returns_login_ticket(api):
         json={"username": "new@example.com", "password": "pw123456", "login_ticket": ticket},
     )
     assert replay.status_code == 400
+
+
+def test_send_code_requires_captcha_and_issues_one_time_register_ticket(api):
+    # 发码缺图形码必须拒绝
+    no_cap = api.post("/api/v1/auth/zhixu/send-code", json={"email": "flow@example.com"})
+    assert no_cap.status_code == 400
+
+    # login 场景的图形码不能串用到 send-code
+    login_cid, login_ans = _challenge(api, "login")
+    wrong_scene = api.post(
+        "/api/v1/auth/zhixu/send-code",
+        json={"email": "flow@example.com", "human_captcha_id": login_cid, "human_captcha_answer": login_ans},
+    )
+    assert wrong_scene.status_code == 400
+
+    # 正确通过后签发一次性同邮箱 register_ticket
+    cid, answer = _challenge(api, "send_code")
+    sent = api.post(
+        "/api/v1/auth/zhixu/send-code",
+        json={"email": "flow@example.com", "human_captcha_id": cid, "human_captcha_answer": answer},
+    )
+    assert sent.status_code == 200, sent.text
+    reg_ticket = sent.json().get("register_ticket")
+    assert reg_ticket
+
+    # 换邮箱不能复用票据
+    wrong_email = api.post(
+        "/api/v1/auth/zhixu/register",
+        json={"email": "other@example.com", "password": "pw123456", "verification_code": "123456", "register_ticket": reg_ticket},
+    )
+    assert wrong_email.status_code == 400
+
+    # 票据已消费（一次一验），同邮箱也不能重放；重新走一次正常流程应放行
+    cid2, answer2 = _challenge(api, "send_code")
+    sent2 = api.post(
+        "/api/v1/auth/zhixu/send-code",
+        json={"email": "flow2@example.com", "human_captcha_id": cid2, "human_captcha_answer": answer2},
+    )
+    reg_ticket2 = sent2.json()["register_ticket"]
+    ok = api.post(
+        "/api/v1/auth/zhixu/register",
+        json={"email": "flow2@example.com", "password": "pw123456", "verification_code": "123456", "register_ticket": reg_ticket2},
+    )
+    assert ok.status_code == 200, ok.text
+
+
+def test_cloud_captcha_enabled_skips_local_human_captcha_for_send_code_and_register(api, monkeypatch):
+    class _CloudCaptchaClient(_FakeZhixuClient):
+        async def request(self, method, path, **kwargs):
+            if path == "/auth/register-policy":
+                return {"captcha": {"enabled": True, "provider": "turnstile", "site_key": "site-key"}}
+            return {"ok": True}
+
+    monkeypatch.setattr(auth_api, "_zhixu_client", lambda: _CloudCaptchaClient())
+    sent = api.post("/api/v1/auth/zhixu/send-code", json={"email": "cloud@example.com"})
+    assert sent.status_code == 200, sent.text
+    assert "register_ticket" not in sent.json()
+
+    reg = api.post(
+        "/api/v1/auth/zhixu/register",
+        json={
+            "email": "cloud@example.com",
+            "password": "pw123456",
+            "verification_code": "123456",
+            "captcha_token": "cf-token",
+        },
+    )
+    assert reg.status_code == 200, reg.text

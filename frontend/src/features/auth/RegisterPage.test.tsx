@@ -17,6 +17,7 @@ const registerMock = vi.fn()
 const zhixuLoginMock = vi.fn()
 const refreshAuthMock = vi.fn()
 const captchaMock = vi.fn()
+const registerPolicyMock = vi.fn()
 
 vi.mock("@/lib/api", () => ({
   isServerConfigured: () => true,
@@ -25,11 +26,7 @@ vi.mock("@/lib/api", () => ({
     zhixuRegister: (...args: unknown[]) => registerMock(...args),
     zhixuLogin: (...args: unknown[]) => zhixuLoginMock(...args),
     captcha: (...args: unknown[]) => captchaMock(...args),
-    zhixuRegisterPolicy: vi.fn().mockResolvedValue({
-      captcha_provider: "none",
-      captcha: null,
-      email_verification_required: true,
-    }),
+    zhixuRegisterPolicy: (...args: unknown[]) => registerPolicyMock(...args),
   },
 }))
 
@@ -83,8 +80,14 @@ describe("注册页（云端账号）", () => {
     zhixuLoginMock.mockReset()
     refreshAuthMock.mockReset()
     captchaMock.mockReset()
+    registerPolicyMock.mockReset()
+    registerPolicyMock.mockResolvedValue({
+      captcha_provider: "none",
+      captcha: null,
+      email_verification_required: true,
+    })
     captchaMock.mockResolvedValue({ captcha_id: "cap-register", image_data_url: "data:image/png;base64,AA==", expires_in: 300 })
-    sendCodeMock.mockResolvedValue({ ok: true })
+    sendCodeMock.mockResolvedValue({ ok: true, register_ticket: "rt-123" })
     registerMock.mockResolvedValue({ ok: true, email: "a@b.com" })
     zhixuLoginMock.mockResolvedValue({ ok: true })
     refreshAuthMock.mockResolvedValue("authed")
@@ -113,18 +116,69 @@ describe("注册页（云端账号）", () => {
     expect(email.getAttribute("autocomplete")).toBe("email")
   })
 
-  it("点「发送验证码」→ 调接口 → 按钮进入 60 秒倒计时且不可再点", async () => {
+  it("点「发送验证码」→ 携带图形码调接口 → 获 register_ticket 后免重输图形码即可完成注册", async () => {
     const user = userEvent.setup()
     renderRegister()
     await user.type(screen.getByPlaceholderText("邮箱"), "a@b.com")
+    await user.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
     await user.click(screen.getByRole("button", { name: "发送验证码" }))
 
-    await waitFor(() => expect(sendCodeMock).toHaveBeenCalledWith({ email: "a@b.com" }))
+    await waitFor(() =>
+      expect(sendCodeMock).toHaveBeenCalledWith({
+        email: "a@b.com",
+        human_captcha_id: "cap-register",
+        human_captcha_answer: "AbCd",
+      }),
+    )
     const button = await screen.findByRole("button", { name: /60 秒后重发/ })
     expect(button).toBeDisabled()
+    expect(await screen.findByText(/人机验证已通过/)).toBeInTheDocument()
+    expect(screen.queryByPlaceholderText("请输入图中字符（区分大小写）")).toBeNull()
     // 再点也不会重复发
     await user.click(button)
     expect(sendCodeMock).toHaveBeenCalledTimes(1)
+
+    // 填写其余字段并提交注册：带 register_ticket，不再要求重输图形码
+    await user.type(screen.getByPlaceholderText("验证码"), "123456")
+    await user.type(screen.getByPlaceholderText("密码"), "secret123")
+    await user.type(screen.getByPlaceholderText("确认密码"), "secret123")
+    await user.click(screen.getByRole("checkbox", { name: /18 周岁/ }))
+    await user.click(screen.getByRole("button", { name: "注册" }))
+    await waitFor(() =>
+      expect(registerMock).toHaveBeenCalledWith({
+        email: "a@b.com",
+        password: "secret123",
+        verification_code: "123456",
+        confirmed_adult: true,
+        agreed_terms: true,
+        agreed_privacy: true,
+        register_ticket: "rt-123",
+      }),
+    )
+  })
+
+  it("云端已开启人机验证时自动隐藏本地 HumanCaptcha，避免双验证码", async () => {
+    registerPolicyMock.mockResolvedValue({
+      captcha: { enabled: true, provider: "image", site_key: "" },
+      email_verification_required: true,
+    })
+    renderRegister()
+    await waitFor(() => expect(registerPolicyMock).toHaveBeenCalled())
+    expect(screen.queryByPlaceholderText("请输入图中字符（区分大小写）")).toBeNull()
+  })
+
+  it("发码后修改邮箱会作废 register_ticket 并重新展示本地图形码", async () => {
+    const user = userEvent.setup()
+    renderRegister()
+    const emailInput = screen.getByPlaceholderText("邮箱")
+    await user.type(emailInput, "a@b.com")
+    await user.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
+    await user.click(screen.getByRole("button", { name: "发送验证码" }))
+    expect(await screen.findByText(/人机验证已通过/)).toBeInTheDocument()
+
+    await user.clear(emailInput)
+    await user.type(emailInput, "other@b.com")
+    expect(await screen.findByPlaceholderText("请输入图中字符（区分大小写）")).toBeInTheDocument()
   })
 
   it("邮箱格式不对时不发验证码", async () => {

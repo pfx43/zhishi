@@ -57,12 +57,16 @@ class ZhixuRegisterIn(BaseModel):
     captcha_token: str | None = Field(default=None, max_length=4096)
     captcha_id: str | None = Field(default=None, max_length=128)
     captcha_answer: str | None = Field(default=None, max_length=32)
-    # 本地人机验证（始终要求；字段名与云端 captcha_* 区分，避免互相覆盖）
+    # 本地图形人机验证（云端未开验证码且无有效 register_ticket 时要求）
     human_captcha_id: str | None = Field(default=None, max_length=128)
     human_captcha_answer: str | None = Field(default=None, max_length=32)
+    # 发邮箱验证码成功时签发的一次性票据（同邮箱免重输本地图形码）
+    register_ticket: str | None = Field(default=None, max_length=256)
 
 
 class ZhixuSendCodeIn(BaseModel):
     """发邮箱验证码。"""
 
     email: str = Field(min_length=3, max_length=255)
+    human_captcha_id: str | None = Field(default=None, max_length=128)
+    human_captcha_answer: str | None = Field(default=None, max_length=32)

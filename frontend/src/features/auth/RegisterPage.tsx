@@ -48,9 +48,13 @@ export function RegisterPage() {
   const [captchaValue, setCaptchaValue] = useState<CaptchaValue>({})
   /** 递增即让验证码控件重置（注册失败换一张，防重放） */
   const [captchaReset, setCaptchaReset] = useState(0)
-  /** 本地图形人机验证（始终要求，与云端 register-policy 的 captcha 相互独立） */
+  /** 本地图形人机验证（仅在云端未开启 captcha 时启用，发码通过后凭 register_ticket 免重输） */
   const [humanCaptcha, setHumanCaptcha] = useState<HumanCaptchaValue>({ id: "", answer: "" })
   const [humanCaptchaReset, setHumanCaptchaReset] = useState(0)
+  const [registerTicket, setRegisterTicket] = useState("")
+  const [registerTicketEmail, setRegisterTicketEmail] = useState("")
+  const cloudCaptchaEnabled = Boolean(policy?.captcha?.enabled)
+  const ticketValidForEmail = Boolean(registerTicket && registerTicketEmail && registerTicketEmail === email.trim())
 
   // 倒计时：每秒减一，归零后按钮恢复可点
   useEffect(() => {
@@ -86,13 +90,33 @@ export function RegisterPage() {
     const mail = email.trim()
     if (!mail) return setError("请先填写邮箱")
     if (!EMAIL_RE.test(mail)) return setError("请输入完整的邮箱地址")
+    if (!cloudCaptchaEnabled && (!humanCaptcha.id || !humanCaptcha.answer.trim())) {
+      return setError("请先完成人机验证（输入图中字符），再发送验证码")
+    }
     setSending(true)
     try {
-      await authApi.zhixuSendCode({ email: mail })
+      const payload: { email: string; human_captcha_id?: string; human_captcha_answer?: string } = { email: mail }
+      if (!cloudCaptchaEnabled) {
+        payload.human_captcha_id = humanCaptcha.id
+        payload.human_captcha_answer = humanCaptcha.answer.trim()
+      }
+      const res = await authApi.zhixuSendCode(payload)
+      if (!cloudCaptchaEnabled && res?.register_ticket) {
+        setRegisterTicket(res.register_ticket)
+        setRegisterTicketEmail(mail)
+        setHumanCaptcha({ id: "", answer: "" })
+      } else if (!cloudCaptchaEnabled) {
+        setHumanCaptcha({ id: "", answer: "" })
+        setHumanCaptchaReset((n) => n + 1)
+      }
       setCountdown(RESEND_SECONDS)
       setNotice("验证码已发送，请查收邮箱（也可能在垃圾箱里）")
     } catch (err) {
       setError(humanizeError(err, { context: "auth" }).message)
+      if (!cloudCaptchaEnabled) {
+        setHumanCaptcha({ id: "", answer: "" })
+        setHumanCaptchaReset((n) => n + 1)
+      }
     } finally {
       setSending(false)
     }
@@ -119,7 +143,7 @@ export function RegisterPage() {
     // 服务端会以 422 ADULT_CONFIRM_REQUIRED 拒绝，前端先拦一次，省一次请求
     if (!adult) return setError("请先确认已年满 18 周岁")
 
-    if (!humanCaptcha.id || !humanCaptcha.answer.trim()) {
+    if (!cloudCaptchaEnabled && !ticketValidForEmail && (!humanCaptcha.id || !humanCaptcha.answer.trim())) {
       return setError("请先完成人机验证（输入图中字符）")
     }
 
@@ -138,7 +162,7 @@ export function RegisterPage() {
     setBusy(true)
     let registered: { login_ticket?: string } = {}
     try {
-      registered = await authApi.zhixuRegister({
+      const payload: Parameters<typeof authApi.zhixuRegister>[0] = {
         email: mail,
         password,
         verification_code: verificationCode,
@@ -148,9 +172,16 @@ export function RegisterPage() {
         captcha_token: captchaValue.token,
         captcha_id: captchaValue.id,
         captcha_answer: captchaValue.answer,
-        human_captcha_id: humanCaptcha.id,
-        human_captcha_answer: humanCaptcha.answer.trim(),
-      })
+      }
+      if (!cloudCaptchaEnabled) {
+        if (ticketValidForEmail) {
+          payload.register_ticket = registerTicket
+        } else {
+          payload.human_captcha_id = humanCaptcha.id
+          payload.human_captcha_answer = humanCaptcha.answer.trim()
+        }
+      }
+      registered = await authApi.zhixuRegister(payload)
     } catch (err) {
       setError(humanizeError(err, { context: "auth" }).message)
       // 注册失败后凭据可能已消费/过期：换一张，避免用户拿旧码反复撞
@@ -158,6 +189,8 @@ export function RegisterPage() {
         setCaptchaValue({})
         setCaptchaReset((n) => n + 1)
       }
+      setRegisterTicket("")
+      setRegisterTicketEmail("")
       setHumanCaptcha({ id: "", answer: "" })
       setHumanCaptchaReset((n) => n + 1)
       setBusy(false)
@@ -218,7 +251,14 @@ export function RegisterPage() {
             spellCheck={false}
             enterKeyHint="next"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value
+              setEmail(next)
+              if (registerTicket && next.trim() !== registerTicketEmail) {
+                setRegisterTicket("")
+                setRegisterTicketEmail("")
+              }
+            }}
             placeholder="邮箱"
             className={AUTH_INPUT_CLASS}
           />
@@ -271,7 +311,21 @@ export function RegisterPage() {
             enterKeyHint="go"
           />
 
-          <HumanCaptcha scene="register" onChange={setHumanCaptcha} resetKey={humanCaptchaReset} />
+          {!cloudCaptchaEnabled && (
+            ticketValidForEmail ? (
+              <div className="flex items-center gap-2 rounded-sm border border-success/25 bg-success-soft px-3 py-2 text-small text-success">
+                <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={2} />
+                <span>人机验证已通过，填写邮箱验证码即可完成注册</span>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <HumanCaptcha scene="send_code" onChange={setHumanCaptcha} resetKey={humanCaptchaReset} />
+                <p className="text-[11px] leading-relaxed text-ink-tertiary">
+                  输入图中字符后即可发送邮箱验证码，提交注册时无需重输。
+                </p>
+              </div>
+            )
+          )}
 
           <RegisterCaptcha
             captcha={policy?.captcha}

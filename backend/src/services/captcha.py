@@ -23,6 +23,7 @@ from typing import Any
 
 CAPTCHA_TTL = 300
 TICKET_TTL = 120
+REGISTER_TICKET_TTL = 900
 MAX_CHALLENGES = 2000
 MAX_TICKETS = 500
 _CODE_LENGTH = 5
@@ -32,6 +33,7 @@ _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789"
 _LOCK = threading.Lock()
 _CHALLENGES: dict[str, dict[str, Any]] = {}
 _TICKETS: dict[str, dict[str, Any]] = {}
+_REGISTER_TICKETS: dict[str, dict[str, Any]] = {}
 _RNG = random.SystemRandom()
 
 _FONT_CANDIDATES = (
@@ -55,7 +57,11 @@ _FONT_CANDIDATES = (
 
 
 def _cleanup_locked(now: float) -> None:
-    for store, limit in ((_CHALLENGES, MAX_CHALLENGES), (_TICKETS, MAX_TICKETS)):
+    for store, limit in (
+        (_CHALLENGES, MAX_CHALLENGES),
+        (_TICKETS, MAX_TICKETS),
+        (_REGISTER_TICKETS, MAX_TICKETS),
+    ):
         if len(store) <= limit:
             continue
         expired = [key for key, item in store.items() if float(item.get("expires") or 0) <= now]
@@ -254,7 +260,7 @@ def _render_png(code: str) -> str:
 
 def issue_challenge(scene: str = "login") -> dict:
     scene_value = str(scene or "login").strip().lower()
-    if scene_value not in ("login", "register"):
+    if scene_value not in ("login", "register", "send_code"):
         scene_value = "login"
     code = _generate_code()
     captcha_id = secrets.token_urlsafe(24)
@@ -279,7 +285,13 @@ def issue_challenge(scene: str = "login") -> dict:
     }
 
 
-def verify_challenge(captcha_id: str | None, answer: str | None, *, scene: str | None = None) -> tuple[bool, str]:
+def verify_challenge(
+    captcha_id: str | None,
+    answer: str | None,
+    *,
+    scene: str | None = None,
+    allowed_scenes: tuple[str, ...] | None = None,
+) -> tuple[bool, str]:
     """校验并消费验证码（严格区分大小写）。返回 (ok, 面向用户的错误文案)。"""
     cid = str(captcha_id or "").strip()
     text = _normalize_answer(answer)
@@ -293,11 +305,42 @@ def verify_challenge(captcha_id: str | None, answer: str | None, *, scene: str |
         return False, "验证码已失效，请刷新后重试"
     if float(item.get("expires") or 0) <= now:
         return False, "验证码已过期，请刷新后重试"
-    if scene and str(item.get("scene") or "") != str(scene):
+    item_scene = str(item.get("scene") or "")
+    if allowed_scenes is not None:
+        if item_scene not in allowed_scenes:
+            return False, "验证码场景不匹配，请刷新后重试"
+    elif scene and item_scene != str(scene):
         return False, "验证码场景不匹配，请刷新后重试"
     if not hmac.compare_digest(text, str(item.get("answer") or "")):
         return False, "验证码错误（区分大小写），请重新输入"
     return True, ""
+
+
+def issue_register_ticket(email: str) -> str:
+    """发邮箱验证码成功后签发绑定邮箱的一次性票据，提交注册时免重输图形码。"""
+    token = secrets.token_urlsafe(32)
+    now = time.time()
+    with _LOCK:
+        _cleanup_locked(now)
+        if len(_REGISTER_TICKETS) >= MAX_TICKETS:
+            oldest = min(_REGISTER_TICKETS, key=lambda key: float(_REGISTER_TICKETS[key].get("expires") or 0))
+            _REGISTER_TICKETS.pop(oldest, None)
+        _REGISTER_TICKETS[token] = {"email": _normalize_email(email), "expires": now + REGISTER_TICKET_TTL}
+    return token
+
+
+def consume_register_ticket(token: str | None, email: str) -> bool:
+    """校验并一次性消费发码阶段签发的注册票据（仅允许同邮箱消费）。"""
+    value = str(token or "").strip()
+    if not value:
+        return False
+    now = time.time()
+    with _LOCK:
+        _cleanup_locked(now)
+        item = _REGISTER_TICKETS.pop(value, None)
+    if not item or float(item.get("expires") or 0) <= now:
+        return False
+    return hmac.compare_digest(str(item.get("email") or ""), _normalize_email(email))
 
 
 def issue_login_ticket(email: str) -> str:
@@ -333,6 +376,7 @@ def reset_for_tests() -> None:
     with _LOCK:
         _CHALLENGES.clear()
         _TICKETS.clear()
+        _REGISTER_TICKETS.clear()
 
 
 def peek_answer_for_tests(captcha_id: str) -> str:
