@@ -1004,6 +1004,7 @@ def _invalidate_resolved_reminders(db: Session, today: date) -> None:
     else:
         rem.task_ids_json = json.dumps(overdue_ids)
     rem.updated_at = _utc_now()
+    _enqueue_planning_row(db, "planning_reminders", rem.id, rem)
 
 
 def _encode_cursor(offset: int) -> str:
@@ -1070,6 +1071,7 @@ def get_reminders(db: Session, *, cursor: Optional[str] = None, limit: int = 20)
             db.add(rem)
             db.commit()
             db.refresh(rem)
+            _enqueue_planning_row(db, "planning_reminders", rem.id, rem)
         else:
             changed = False
             if _loads_list(rem.task_ids_json) != task_ids:
@@ -1084,6 +1086,7 @@ def get_reminders(db: Session, *, cursor: Optional[str] = None, limit: int = 20)
                 rem.updated_at = now_utc
                 db.commit()
                 db.refresh(rem)
+                _enqueue_planning_row(db, "planning_reminders", rem.id, rem)
 
     all_active = [
         r
@@ -1128,7 +1131,9 @@ def ack_reminder(db: Session, reminder_id: str, body: AckReminderIn) -> dict[str
     )
     if rem is None:
         raise AppError("找不到这条提醒", status_code=404, code="REMINDER_NOT_FOUND")
-    if body.action == "shown" and rem.state == "dismissed":
+    if rem.state == "invalidated":
+        return {"id": rem.id, "state": rem.state}
+    if rem.state == "dismissed" and body.action in ("shown", "snoozed"):
         return {"id": rem.id, "state": rem.state}
     rem.state = body.action
     if body.action == "snoozed" and body.snoozed_until is not None:

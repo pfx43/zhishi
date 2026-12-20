@@ -306,3 +306,38 @@ def test_offline_enqueue_daily_task_contains_all_new_columns(db):
     ):
         assert key in payload, f"missing {key} in outbox payload"
     assert payload["locked"] is True and payload["estimated_minutes"] == 25
+
+
+def test_completed_collision_never_deleted_and_planning_flag_activates_tables(tmp_path: Path, monkeypatch):
+    from src.services.sync import PLANNING_SYNC_TABLES, SYNC_TABLES, _active_sync_tables
+
+    monkeypatch.delenv("ZHISHI_PLANNING_CLOUD_SYNC", raising=False)
+    assert _active_sync_tables() == SYNC_TABLES
+    monkeypatch.setenv("ZHISHI_PLANNING_CLOUD_SYNC", "1")
+    assert _active_sync_tables() == SYNC_TABLES + PLANNING_SYNC_TABLES
+
+    eng, db = _make_session(tmp_path, "coll_done.db")
+    try:
+        t1 = DailyTask(
+            id="t-col-1", user_id=1, for_date=date(2026, 12, 20), title="A", kind="quiz",
+            checker="quiz_n", fingerprint="same-done-fp", status="pending",
+            updated_at=datetime(2026, 12, 20, 9, 0, 0),
+        )
+        t2_done = DailyTask(
+            id="t-col-2", user_id=1, for_date=date(2026, 12, 22), title="B 已完成", kind="quiz",
+            checker="quiz_n", fingerprint="same-done-fp", status="completed",
+            completed_at=datetime(2026, 12, 20, 8, 0, 0), evidence_json='{"ok":true}',
+            updated_at=datetime(2026, 12, 20, 8, 0, 0),
+        )
+        db.add_all([t1, t2_done])
+        db.commit()
+
+        rec = _record(t1, "t-col-1", updated_at="2026-12-20T12:00:00")
+        rec["payload"]["for_date"] = "2026-12-22"
+        rec["payload"]["status"] = "completed"
+        assert sync_service.apply_remote_records(db, "daily_tasks", [rec]) == 0
+        kept = db.get(DailyTask, "t-col-2")
+        assert kept is not None and kept.status == "completed" and kept.evidence_json == '{"ok":true}'
+    finally:
+        db.close()
+        eng.dispose()

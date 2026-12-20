@@ -85,7 +85,12 @@ BACKOFF_MAX_SECONDS = 300.0
 DEFAULT_PUSH_LIMIT = 100
 DEFAULT_PULL_LIMIT = 500
 
-# 参与同步的表（pull 写回也只做这几张；保持与云端 zhixu-backend 白名单兼容）
+def _active_sync_tables() -> tuple[str, ...]:
+    import os
+
+    if os.environ.get("ZHISHI_PLANNING_CLOUD_SYNC", "").strip().lower() in {"1", "true", "yes"}:
+        return SYNC_TABLES + PLANNING_SYNC_TABLES
+    return SYNC_TABLES
 SYNC_TABLES: tuple[str, ...] = (
     "user_notes",
     "chapter_study_plan_progress",
@@ -655,7 +660,10 @@ def _apply_fields(
             continue
         value = payload[field]
         col = table_cols.get(field) if hasattr(table_cols, "get") else None
-        if value is None and col is not None and not col.nullable:
+        if value is None:
+            if col is not None and not col.nullable:
+                continue
+            setattr(row, field, None)
             continue
         kind = kinds.get(field)
         if kind is None:
@@ -829,7 +837,6 @@ def _write_daily_task(db: Session, record: dict) -> int:
         remote_completed = incoming_status == "completed"
         # 已核销完成态不可被未完成/过期/顺延快照回退
         if local_completed and not remote_completed:
-            # 仅允许补齐缺失的排期元数据（如锁定/备注），绝不改 status/for_date/completed_at/evidence_json
             return 0
         compare_ts = not (remote_completed and not local_completed)
         if compare_ts and not _should_overwrite(row, payload):
@@ -849,7 +856,8 @@ def _write_daily_task(db: Session, record: dict) -> int:
                 .first()
             )
             if other is not None:
-                if other.status == "completed" and not remote_completed:
+                # 绝不删除另一条已完成任务（保留已核销历史与证据）
+                if other.status == "completed":
                     return 0
                 if not remote_completed and not _should_overwrite(other, payload):
                     return 0
@@ -883,7 +891,9 @@ def _write_planning_preferences(db: Session, record: dict) -> int:
 
 
 def _write_planning_reminder(db: Session, record: dict) -> int:
-    """planning_reminders：按 id 或 (user_id, dedupe_key) 合并，状态单调推进不回弹。"""
+    """planning_reminders：优先按 (user_id, dedupe_key) 合并，状态单调推进不回弹。"""
+    import hashlib
+
     rid = _record_id(record)
     payload = _payload_of(record)
     if not payload or record.get("deleted"):
@@ -892,20 +902,22 @@ def _write_planning_reminder(db: Session, record: dict) -> int:
     dedupe_key = str(payload.get("dedupe_key") or "").strip()
     if not dedupe_key:
         return 0
-    row = db.get(PlanningReminder, rid) if rid else None
-    if row is None:
-        row = (
-            db.query(PlanningReminder)
-            .filter(
-                PlanningReminder.user_id == uid,
-                PlanningReminder.dedupe_key == dedupe_key,
-            )
-            .first()
+    # 业务唯一键 (user_id, dedupe_key) 优先于 id，避免跨设备不同 id 撞 uq_planning_reminder_dedupe
+    row = (
+        db.query(PlanningReminder)
+        .filter(
+            PlanningReminder.user_id == uid,
+            PlanningReminder.dedupe_key == dedupe_key,
         )
+        .first()
+    )
+    if row is None and rid:
+        row = db.get(PlanningReminder, rid)
     incoming_state = str(payload.get("state") or "pending").strip().lower()
     if row is None:
+        safe_id = (rid[:64] if rid else f"rem_{hashlib.sha256(dedupe_key.encode('utf-8')).hexdigest()[:32]}")
         row = PlanningReminder(
-            id=rid or f"rem_{dedupe_key}",
+            id=safe_id,
             user_id=uid,
             dedupe_key=dedupe_key,
             state=incoming_state,
@@ -1966,7 +1978,7 @@ class SyncService:
         failed_tables = _failed_tables if _failed_tables is not None else set()
         write_failures = _write_failures if _write_failures is not None else []
         local_wins = _local_wins if _local_wins is not None else []
-        wanted = [str(t).strip() for t in (tables or SYNC_TABLES) if str(t).strip()]
+        wanted = [str(t).strip() for t in (tables or _active_sync_tables()) if str(t).strip()]
         if not wanted:
             return {
                 "pulled": 0,
@@ -2338,7 +2350,7 @@ class SyncService:
         换设备永远看不到。全量重推是幂等 upsert（服务端按 client_ts 后写胜出），
         不会产生重复行，所以可以安全地兜这个底。
         """
-        wanted = [t for t in (tables or SYNC_TABLES) if t in _TABLE_MODELS]
+        wanted = [t for t in (tables or _active_sync_tables()) if t in _TABLE_MODELS]
         counts: dict[str, int] = {}
         for table in wanted:
             try:
@@ -2519,7 +2531,7 @@ class SyncService:
 
     def reset_cursor(self, db: Session, tables: list[str] | None = None) -> None:
         """清掉游标 → 下次 pull 走全量（契约 §3.5：登录 zhixu 成功后调）。"""
-        wanted = [str(t).strip() for t in (tables or SYNC_TABLES) if str(t).strip()]
+        wanted = [str(t).strip() for t in (tables or _active_sync_tables()) if str(t).strip()]
         for name in wanted:
             self._state(db, name).last_pull_at = None
         db.commit()

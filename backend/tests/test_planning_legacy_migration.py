@@ -7,6 +7,7 @@ import sqlite3
 from datetime import date, timedelta
 from pathlib import Path
 
+import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect
@@ -126,7 +127,7 @@ def test_synthetic_legacy_daily_tasks_upgrades_cleanly(tmp_path: Path, monkeypat
 
 def test_real_repo_data_zhishi_db_copy_upgrades_cleanly(tmp_path: Path, monkeypatch):
     if not _REPO_LEGACY_DB.is_file():
-        return
+        pytest.skip("data/zhishi.db 不存在，跳过真实老库拷贝升级测试")
     copy_path = tmp_path / "zhishi_copy.db"
     shutil.copy2(_REPO_LEGACY_DB, copy_path)
     _upgrade_and_verify(copy_path, monkeypatch)

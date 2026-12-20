@@ -174,9 +174,10 @@ function CalendarWorkspace({ account, api }: ReturnType<typeof usePlanningIdenti
       return
     }
     const delay = recheckCount.current === 0 ? 3_000 : 8_000
-    recheckCount.current += 1
     const timer = window.setTimeout(() => {
-      if (document.visibilityState === "visible" && current()) schedule.reload()
+      if (document.visibilityState !== "visible" || !current()) return
+      recheckCount.current += 1
+      schedule.reload()
     }, delay)
     return () => window.clearTimeout(timer)
   }, [plan, today, schedule.loading, schedule.unavailable, schedule.reload])
