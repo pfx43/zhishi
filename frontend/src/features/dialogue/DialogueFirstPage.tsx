@@ -172,9 +172,15 @@ export function DialogueFirstPage() {
               {opening && <p role="status" className="text-caption text-ink-soft">正在打开这段对话…</p>}
               {!opening && messages.length === 0 && <p className="text-[15px] text-ink-soft">今天想弄懂什么？我们一起看看。</p>}
               {messages.map((message) => message.role === "user" ? (
-                <div key={message.id} className="space-y-2 border-l border-line-light pl-4 text-[15px] leading-[1.75]">
-                  <p className="whitespace-pre-wrap break-words">{message.text}</p>
-                  {!!message.attachments?.length && <MessageImages ids={message.attachments} />}
+                <div key={message.id} className="flex justify-end">
+                  <div className="flex max-w-[82%] flex-col items-end gap-2">
+                    {!!message.attachments?.length && <MessageImages ids={message.attachments} className="justify-end" />}
+                    {message.text && (
+                      <p className="rounded-[18px] rounded-br-[5px] bg-action px-4 py-2.5 text-[14.5px] leading-[1.7] text-action-foreground whitespace-pre-wrap break-words selection:bg-surface/25 selection:text-action-foreground">
+                        {message.text}
+                      </p>
+                    )}
+                  </div>
                 </div>
               ) : (
                 <ChatMessage key={message.id} message={{

@@ -67,7 +67,14 @@ it("splits the calendar only when its own container has room for both panes", as
   const { readFileSync } = await import(/* @vite-ignore */ fsModule)
   const calendarCss = readFileSync("src/features/calendar/calendar.css", "utf8")
   expect(calendarCss).toMatch(/\.study-calendar\s*\{\s*container-type: inline-size/)
-  expect(calendarCss).toMatch(/@container \(min-width: 760px\)\s*\{\s*\.study-calendar-layout\s*\{[^}]*grid-template-columns: 360px minmax\(0, 1fr\)/)
+  expect(calendarCss).toMatch(/@container \(min-width: 760px\)\s*\{\s*\.study-calendar-layout\s*\{[^}]*grid-template-columns: var\(--calendar-aside-width, 460px\) 1px minmax\(0, 1fr\)/)
+  expect(calendarCss).toMatch(/\.study-date-grid\s*\{[^}]*grid-template-columns: repeat\(7, minmax\(0, 1fr\)\)/)
+  const separator = screen.getByRole("separator", { name: "调整日历与任务栏宽度" })
+  expect(separator).toHaveAttribute("aria-valuenow", "460")
+  fireEvent.keyDown(separator, { key: "ArrowRight" })
+  expect(separator).toHaveAttribute("aria-valuenow", "476")
+  fireEvent.doubleClick(separator)
+  expect(separator).toHaveAttribute("aria-valuenow", "460")
 })
 
 it("keeps clock calibration still and slides only when a date is chosen", async () => {

@@ -5,7 +5,14 @@ from __future__ import annotations
 from datetime import date, datetime
 from typing import Any, Literal, Optional
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, Field
+
+try:
+    from pydantic import ConfigDict, field_validator
+except ImportError:  # Android bundles Pydantic 1.
+    from pydantic import validator as field_validator
+
+    ConfigDict = None
 
 
 PreviewMode = Literal["reschedule", "move_to_today", "push_one_day"]
@@ -42,7 +49,11 @@ class PatchPlanTaskIn(BaseModel):
 
 
 class PreviewRequestIn(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
+    if ConfigDict is not None:
+        model_config = ConfigDict(populate_by_name=True)
+    else:  # Android bundles Pydantic 1.
+        class Config:
+            allow_population_by_field_name = True
 
     mode: PreviewMode
     from_date: date = Field(alias="from")

@@ -32,9 +32,9 @@ android {
                 install "uvicorn==0.27.0"
                 // pydantic v2 的核心 pydantic-core 是 Rust 写的，Android 没有预编译 wheel，
                 // Chaquopy 会尝试源码编译并报 `FileNotFoundError: maturin`。
-                // 我们代码里 v2 专有特性只用了 2 处 model_dump（v1 是 .dict()），
-                // 所以降到 v1（纯 Python）成本很低。
+                // 后端 schema 和序列化保持 v1/v2 双兼容。
                 install "pydantic==1.10.17"
+                install "tzdata"              // Android 上为排期提供 IANA 时区数据库
                 install "jinja2"
                 install "httpx"
                 install "python-multipart"

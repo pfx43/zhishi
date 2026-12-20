@@ -5,7 +5,10 @@ from datetime import datetime
 
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel
+
+if hasattr(BaseModel, "model_dump"):
+    from pydantic import ConfigDict
 
 
 # ---- 对话 ----
@@ -18,7 +21,12 @@ class PluginContextIn(BaseModel):
     额外字段直接拒绝（``extra="forbid"``），避免前端悄悄扩展协议。
     """
 
-    model_config = ConfigDict(extra="forbid")
+    if hasattr(BaseModel, "model_dump"):
+        model_config = ConfigDict(extra="forbid")
+    else:  # Android bundles Pydantic 1.
+        class Config:
+            extra = "forbid"
+            smart_union = True
 
     plugin_id: str
     # 必填：chat 侧要校验「该插件的这个页面真实存在且含 host 组件」，不能只点名插件（P1-2）
@@ -35,7 +43,12 @@ class SkillSelectionIn(BaseModel):
     额外字段直接拒绝，避免前端悄悄扩展协议。
     """
 
-    model_config = ConfigDict(extra="forbid")
+    if hasattr(BaseModel, "model_dump"):
+        model_config = ConfigDict(extra="forbid")
+    else:  # Android bundles Pydantic 1.
+        class Config:
+            extra = "forbid"
+            smart_union = True
 
     plugin_id: str
     name: str

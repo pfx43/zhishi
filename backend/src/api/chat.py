@@ -121,7 +121,10 @@ def _normalize_plugin_context(body: ai_schemas.ChatSend) -> dict | None:
     from ..plugins.host_ui import normalize_plugin_context
     from ..plugins.registry import plugin_registry
 
-    context = normalize_plugin_context(body.plugin_context.model_dump())
+    plugin_context = body.plugin_context
+    context = normalize_plugin_context(
+        plugin_context.model_dump() if hasattr(plugin_context, "model_dump") else plugin_context.dict()
+    )
     # P1-2：不能只点名 plugin_id——必须 **plugin + page 都存在，且该页面递归包含 host 组件**。
     # 否则内置 english 这类“有权限但没页面”的插件会变成任意客户端注入 system prompt 的通道。
     if not plugin_registry.host_ui_allowed(context["plugin_id"], context["page"]):
@@ -144,7 +147,10 @@ def _normalize_plugin_skills(body: ai_schemas.ChatSend) -> list[dict]:
     """
     from ..plugins.registry import plugin_registry
 
-    raw = [item.model_dump() for item in (body.skills or [])]
+    raw = [
+        item.model_dump() if hasattr(item, "model_dump") else item.dict()
+        for item in (body.skills or [])
+    ]
     return plugin_registry.resolve_skill_selections(raw)
 
 

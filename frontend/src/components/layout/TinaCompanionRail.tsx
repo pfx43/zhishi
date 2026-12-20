@@ -346,7 +346,7 @@ function TinaRailBody({
                       <MessageImages ids={m.attachments} className="justify-end" />
                     )}
                     {m.text && (
-                      <div className="whitespace-pre-wrap break-words text-[13.5px] leading-relaxed text-ink">
+                      <div className="rounded-[16px] rounded-br-[5px] bg-action px-3.5 py-2.5 text-[13.5px] leading-relaxed text-action-foreground whitespace-pre-wrap break-words selection:bg-surface/25 selection:text-action-foreground">
                         {m.text}
                       </div>
                     )}

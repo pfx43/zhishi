@@ -5,29 +5,83 @@
 .study-calendar-layout {
   height: 100%;
   overflow-y: auto;
-  scrollbar-gutter: stable;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.study-calendar-layout::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .study-calendar-layout > aside {
   border-bottom-width: 1px;
 }
 
+.study-calendar-resizer {
+  display: none;
+}
+
 @container (min-width: 760px) {
   .study-calendar-layout {
     display: grid;
-    grid-template-columns: 360px minmax(0, 1fr);
+    grid-template-columns: var(--calendar-aside-width, 460px) 1px minmax(0, 1fr);
     overflow: hidden;
   }
 
   .study-calendar-layout > aside {
     border-bottom-width: 0;
-    border-right-width: 1px;
+  }
+
+  .study-calendar-resizer {
+    display: block;
+    position: relative;
+    width: 1px;
+    background-color: var(--line-light);
+    cursor: col-resize;
+    touch-action: none;
+    user-select: none;
+    z-index: 2;
+  }
+
+  .study-calendar-resizer::before {
+    content: "";
+    position: absolute;
+    inset: 0 -4px;
+  }
+
+  .study-calendar-resizer::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: -0.5px;
+    width: 2px;
+    background-color: transparent;
+    transition: background-color var(--dur-micro) var(--ease-out-snappy);
+  }
+
+  .study-calendar-resizer:hover::after,
+  .study-calendar-resizer:focus-visible::after,
+  .study-calendar-resizer[data-dragging="true"]::after {
+    background-color: var(--sea);
+  }
+
+  .study-calendar-resizer:focus-visible {
+    outline: none;
   }
 
   .study-calendar-layout > aside,
   .study-calendar-layout > section {
     overflow-y: auto;
-    scrollbar-gutter: stable;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .study-calendar-layout > aside::-webkit-scrollbar,
+  .study-calendar-layout > section::-webkit-scrollbar {
+    width: 0;
+    height: 0;
   }
 }
 
@@ -37,30 +91,29 @@
 
 .study-date-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(44px, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 2px;
 }
 
 .study-date-weekday {
+  display: block;
+}
+
+.study-date-compact-weekday {
   display: none;
 }
 
-@container (min-width: 176px) {
+@container (max-width: 279px) {
   .study-date-grid {
     grid-template-columns: repeat(4, minmax(44px, 1fr));
   }
-}
-
-@container (min-width: 308px) {
-  .study-date-grid {
-    grid-template-columns: repeat(7, minmax(44px, 1fr));
-  }
 
   .study-date-weekday {
-    display: block;
+    display: none;
   }
 
   .study-date-compact-weekday {
-    display: none;
+    display: inline;
   }
 }
 
