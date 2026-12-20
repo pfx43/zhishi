@@ -498,8 +498,11 @@ def test_local_login_still_works(api, db):
 
 
 @pytest.fixture()
-def lazy_api(isolate_login_background):
+def lazy_api(isolate_login_background, monkeypatch):
     """最小 FastAPI 应用，但 get_db 用生产同款延迟绑定会话（登录切库后写账号库）。"""
+    from src.services import captcha as _captcha
+
+    monkeypatch.setattr(_captcha, "verify_challenge", lambda *a, **k: (True, ""))
     app = FastAPI()
     app.include_router(auth_api.router)
 
