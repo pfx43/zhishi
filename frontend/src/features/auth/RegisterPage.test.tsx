@@ -69,7 +69,7 @@ async function fillForm(opts: {
   if (opts.adult !== false) {
     await user.click(screen.getByRole("checkbox", { name: /18 周岁/ }))
   }
-  await user.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
+  await user.type(await screen.findByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
   return user
 }
 
@@ -120,7 +120,7 @@ describe("注册页（云端账号）", () => {
     const user = userEvent.setup()
     renderRegister()
     await user.type(screen.getByPlaceholderText("邮箱"), "a@b.com")
-    await user.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
+    await user.type(await screen.findByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
     await user.click(screen.getByRole("button", { name: "发送验证码" }))
 
     await waitFor(() =>
@@ -172,7 +172,7 @@ describe("注册页（云端账号）", () => {
     renderRegister()
     const emailInput = screen.getByPlaceholderText("邮箱")
     await user.type(emailInput, "a@b.com")
-    await user.type(screen.getByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
+    await user.type(await screen.findByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
     await user.click(screen.getByRole("button", { name: "发送验证码" }))
     expect(await screen.findByText(/人机验证已通过/)).toBeInTheDocument()
 

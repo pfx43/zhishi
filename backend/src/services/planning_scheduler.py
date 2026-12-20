@@ -20,8 +20,8 @@ from sqlalchemy.orm import Session
 from ..core.database import SessionLocal, current_user_key
 from ..models.goal import DailyTask
 from .planning import (
-    _DEFAULT_BOUNDARY_HOUR,
     _DEFAULT_TZ,
+    _boundary_hour,
     _push_tasks_best_effort,
     day_role_and_budget,
     future_window_empty,
@@ -49,7 +49,7 @@ _COOLDOWN_SECONDS = 30.0
 
 def _empty_future_slots(db: Session, days_ahead: int = 7) -> list[dict[str, Any]]:
     prefs = get_or_create_preferences(db)
-    today = study_today(prefs.timezone or _DEFAULT_TZ, int(prefs.day_boundary_hour or _DEFAULT_BOUNDARY_HOUR))
+    today = study_today(prefs.timezone or _DEFAULT_TZ, _boundary_hour(prefs))
     end = today + timedelta(days=days_ahead)
     existing_rows = (
         db.query(DailyTask)
@@ -248,7 +248,7 @@ def trigger_future_plan_async(*, days_ahead: int = 7, force: bool = False) -> bo
     with _lock:
         if _running:
             return False
-        if not force and (now - _last_attempt_at.get(cache_key, 0.0)) < _COOLDOWN_SECONDS:
+        if not force and cache_key in _last_attempt_at and (now - _last_attempt_at[cache_key]) < _COOLDOWN_SECONDS:
             return False
         _running = True
         _last_attempt_at[cache_key] = now

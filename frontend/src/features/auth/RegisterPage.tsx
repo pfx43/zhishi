@@ -44,6 +44,7 @@ export function RegisterPage() {
   const [notice, setNotice] = useState("")
   /** 云端注册策略（决定要不要人机校验、用哪种）；拿不到不阻断，交给云端兜底 */
   const [policy, setPolicy] = useState<ZhixuRegisterPolicy | null>(null)
+  const [policyResolved, setPolicyResolved] = useState(false)
   const [policyError, setPolicyError] = useState("")
   const [captchaValue, setCaptchaValue] = useState<CaptchaValue>({})
   /** 递增即让验证码控件重置（注册失败换一张，防重放） */
@@ -54,7 +55,18 @@ export function RegisterPage() {
   const [registerTicket, setRegisterTicket] = useState("")
   const [registerTicketEmail, setRegisterTicketEmail] = useState("")
   const cloudCaptchaEnabled = Boolean(policy?.captcha?.enabled)
+  const showLocalCaptcha = policyResolved && !cloudCaptchaEnabled
   const ticketValidForEmail = Boolean(registerTicket && registerTicketEmail && registerTicketEmail === email.trim())
+
+  const resetHumanCaptcha = () => {
+    setHumanCaptcha({ id: "", answer: "" })
+    setHumanCaptchaReset((n) => n + 1)
+  }
+
+  const clearRegisterTicket = () => {
+    setRegisterTicket("")
+    setRegisterTicketEmail("")
+  }
 
   // 倒计时：每秒减一，归零后按钮恢复可点
   useEffect(() => {
@@ -69,11 +81,15 @@ export function RegisterPage() {
     authApi
       .zhixuRegisterPolicy()
       .then((data) => {
-        if (!cancelled) setPolicy(data)
+        if (!cancelled) {
+          setPolicy(data)
+          setPolicyResolved(true)
+        }
       })
       .catch((err) => {
         if (cancelled) return
         setPolicyError(humanizeError(err, { context: "auth" }).message)
+        setPolicyResolved(true)
       })
     return () => {
       cancelled = true
@@ -90,6 +106,9 @@ export function RegisterPage() {
     const mail = email.trim()
     if (!mail) return setError("请先填写邮箱")
     if (!EMAIL_RE.test(mail)) return setError("请输入完整的邮箱地址")
+    if (!showLocalCaptcha && !cloudCaptchaEnabled) {
+      return setError("正在加载验证配置，请稍候再试")
+    }
     if (!cloudCaptchaEnabled && (!humanCaptcha.id || !humanCaptcha.answer.trim())) {
       return setError("请先完成人机验证（输入图中字符），再发送验证码")
     }
@@ -106,17 +125,13 @@ export function RegisterPage() {
         setRegisterTicketEmail(mail)
         setHumanCaptcha({ id: "", answer: "" })
       } else if (!cloudCaptchaEnabled) {
-        setHumanCaptcha({ id: "", answer: "" })
-        setHumanCaptchaReset((n) => n + 1)
+        resetHumanCaptcha()
       }
       setCountdown(RESEND_SECONDS)
       setNotice("验证码已发送，请查收邮箱（也可能在垃圾箱里）")
     } catch (err) {
       setError(humanizeError(err, { context: "auth" }).message)
-      if (!cloudCaptchaEnabled) {
-        setHumanCaptcha({ id: "", answer: "" })
-        setHumanCaptchaReset((n) => n + 1)
-      }
+      if (!cloudCaptchaEnabled) resetHumanCaptcha()
     } finally {
       setSending(false)
     }
@@ -189,10 +204,8 @@ export function RegisterPage() {
         setCaptchaValue({})
         setCaptchaReset((n) => n + 1)
       }
-      setRegisterTicket("")
-      setRegisterTicketEmail("")
-      setHumanCaptcha({ id: "", answer: "" })
-      setHumanCaptchaReset((n) => n + 1)
+      clearRegisterTicket()
+      resetHumanCaptcha()
       setBusy(false)
       return
     }
@@ -254,10 +267,7 @@ export function RegisterPage() {
             onChange={(e) => {
               const next = e.target.value
               setEmail(next)
-              if (registerTicket && next.trim() !== registerTicketEmail) {
-                setRegisterTicket("")
-                setRegisterTicketEmail("")
-              }
+              if (registerTicket && next.trim() !== registerTicketEmail) clearRegisterTicket()
             }}
             placeholder="邮箱"
             className={AUTH_INPUT_CLASS}
@@ -311,7 +321,7 @@ export function RegisterPage() {
             enterKeyHint="go"
           />
 
-          {!cloudCaptchaEnabled && (
+          {showLocalCaptcha && (
             ticketValidForEmail ? (
               <div className="flex items-center gap-2 rounded-sm border border-success/25 bg-success-soft px-3 py-2 text-small text-success">
                 <CheckCircle2 className="h-4 w-4 shrink-0" strokeWidth={2} />

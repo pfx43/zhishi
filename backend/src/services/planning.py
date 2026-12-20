@@ -109,6 +109,26 @@ def js_weekday(day: date) -> int:
     return (day.weekday() + 1) % 7
 
 
+def _boundary_hour(prefs: PlanningPreferences) -> int:
+    raw = prefs.day_boundary_hour
+    return _DEFAULT_BOUNDARY_HOUR if raw is None else int(raw)
+
+
+def _assert_no_duplicate_on_date(db: Session, task: DailyTask, target_date: date, message: str) -> None:
+    collision = (
+        db.query(DailyTask.id)
+        .filter(
+            DailyTask.user_id == USER_ID,
+            DailyTask.for_date == target_date,
+            DailyTask.fingerprint == task.fingerprint,
+            DailyTask.id != task.id,
+        )
+        .first()
+    )
+    if collision is not None:
+        raise AppError(message, status_code=409, code="TASK_DUPLICATE_ON_DATE")
+
+
 def study_today(tz_name: str = _DEFAULT_TZ, boundary_hour: int = _DEFAULT_BOUNDARY_HOUR) -> date:
     local = datetime.now(_tz_info(tz_name))
     if local.hour < boundary_hour:
@@ -386,7 +406,7 @@ def get_plan(db: Session, from_date: date, to_date: date) -> dict[str, Any]:
     expire_overdue_tasks(db)
     prefs = get_or_create_preferences(db)
     tz_name = prefs.timezone or _DEFAULT_TZ
-    boundary = int(prefs.day_boundary_hour or _DEFAULT_BOUNDARY_HOUR)
+    boundary = _boundary_hour(prefs)
     today = study_today(tz_name, boundary)
     goal = get_active_goal(db)
 
@@ -474,7 +494,7 @@ def future_window_empty(db: Session, days_ahead: int = 7) -> bool:
     if get_active_goal(db) is None:
         return False
     prefs = get_or_create_preferences(db)
-    today = study_today(prefs.timezone or _DEFAULT_TZ, int(prefs.day_boundary_hour or _DEFAULT_BOUNDARY_HOUR))
+    today = study_today(prefs.timezone or _DEFAULT_TZ, _boundary_hour(prefs))
     end = today + timedelta(days=days_ahead)
     study_dates = [
         today + timedelta(days=i)
@@ -506,29 +526,19 @@ def patch_task(db: Session, task_id: str, body: PatchPlanTaskIn) -> dict[str, An
     if row is None:
         raise AppError("找不到这项任务", status_code=404, code="TASK_NOT_FOUND")
     tz_name = prefs.timezone or _DEFAULT_TZ
-    boundary = int(prefs.day_boundary_hour or _DEFAULT_BOUNDARY_HOUR)
+    boundary = _boundary_hour(prefs)
     today = study_today(tz_name, boundary)
     changed = False
 
     if body.task_date is not None and body.task_date != row.for_date:
         if row.status == "completed":
             raise AppError("已完成的任务不能改期", status_code=409, code="TASK_ALREADY_COMPLETED")
-        collision = (
-            db.query(DailyTask.id)
-            .filter(
-                DailyTask.user_id == USER_ID,
-                DailyTask.for_date == body.task_date,
-                DailyTask.fingerprint == row.fingerprint,
-                DailyTask.id != row.id,
-            )
-            .first()
+        _assert_no_duplicate_on_date(
+            db,
+            row,
+            body.task_date,
+            f"{body.task_date.isoformat()} 已有完全相同的学习任务，无法重复放置",
         )
-        if collision is not None:
-            raise AppError(
-                f"{body.task_date.isoformat()} 已有完全相同的学习任务，无法重复放置",
-                status_code=409,
-                code="TASK_DUPLICATE_ON_DATE",
-            )
         if getattr(row, "original_date", None) is None:
             row.original_date = row.for_date
         row.for_date = body.task_date
@@ -1020,6 +1030,11 @@ def create_preview(
     *,
     idempotency_key: Optional[str] = None,
 ) -> dict[str, Any]:
+    if body.from_date > body.to_date:
+        raise AppError("开始日期不能晚于结束日期", status_code=400, code="INVALID_DATE_RANGE")
+    if (body.to_date - body.from_date).days >= MAX_RANGE_DAYS:
+        raise AppError(f"查询跨度不能超过 {MAX_RANGE_DAYS} 天", status_code=400, code="INVALID_DATE_RANGE")
+
     endpoint = "POST /api/v1/planning/preview"
     req_dict = {
         "mode": body.mode,
@@ -1038,7 +1053,7 @@ def create_preview(
     if int(body.expected_version) != int(prefs.version):
         raise AppError("学习安排刚有变化，请刷新后再试", status_code=409, code="PLAN_VERSION_CONFLICT")
 
-    today = study_today(prefs.timezone or _DEFAULT_TZ, int(prefs.day_boundary_hour or _DEFAULT_BOUNDARY_HOUR))
+    today = study_today(prefs.timezone or _DEFAULT_TZ, _boundary_hour(prefs))
     scan_end = max(body.to_date, today + timedelta(days=14))
 
     all_rows = db.query(DailyTask).filter(DailyTask.user_id == USER_ID).all()
@@ -1192,7 +1207,7 @@ def confirm_preview(
     else:
         selected = list(change_map.values())
 
-    boundary = int(prefs.day_boundary_hour or _DEFAULT_BOUNDARY_HOUR)
+    boundary = _boundary_hour(prefs)
     tz_name = prefs.timezone or _DEFAULT_TZ
     today = study_today(tz_name, boundary)
     applied_tasks: list[DailyTask] = []
@@ -1215,22 +1230,12 @@ def confirm_preview(
                 raise AppError("部分任务已不存在，请重新生成方案", status_code=409, code="PLAN_VERSION_CONFLICT")
             if task.status == "completed":
                 raise AppError("部分任务已完成，不能被旧方案覆盖", status_code=409, code="TASK_ALREADY_COMPLETED")
-            collision = (
-                db.query(DailyTask.id)
-                .filter(
-                    DailyTask.user_id == USER_ID,
-                    DailyTask.for_date == to_date,
-                    DailyTask.fingerprint == task.fingerprint,
-                    DailyTask.id != task.id,
-                )
-                .first()
+            _assert_no_duplicate_on_date(
+                db,
+                task,
+                to_date,
+                f"{to_date.isoformat()} 已存在相同任务，请重新生成方案",
             )
-            if collision is not None:
-                raise AppError(
-                    f"{to_date.isoformat()} 已存在相同任务，请重新生成方案",
-                    status_code=409,
-                    code="TASK_DUPLICATE_ON_DATE",
-                )
             affected.add(task.for_date.isoformat())
             affected.add(to_date.isoformat())
             if getattr(task, "original_date", None) is None and task.for_date != to_date:
@@ -1322,7 +1327,7 @@ def get_reminders(db: Session, *, limit: int = 20) -> dict[str, Any]:
     expire_overdue_tasks(db)
     prefs = get_or_create_preferences(db)
     tz_name = prefs.timezone or _DEFAULT_TZ
-    boundary = int(prefs.day_boundary_hour or _DEFAULT_BOUNDARY_HOUR)
+    boundary = _boundary_hour(prefs)
     today = study_today(tz_name, boundary)
     now_utc = _utc_now()
 

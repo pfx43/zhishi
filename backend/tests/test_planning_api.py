@@ -377,3 +377,25 @@ def test_multiday_scheduler_fallback_skips_rest_days(db):
     for r in rows:
         role, budget = planning_service.day_role_and_budget(r.for_date, prefs)
         assert role not in ("rest", "blocked") and budget > 0
+
+
+def test_boundary_hour_zero_preserved_and_preview_rejects_bad_range(api, db):
+    prefs = planning_service.get_or_create_preferences(db)
+    prefs.day_boundary_hour = 0
+    db.commit()
+
+    today = planning_service.study_today("Asia/Shanghai", 0)
+    plan = api.get(f"/api/v1/planning/plan?from={today}&to={today + timedelta(days=2)}").json()
+    assert plan["day_boundary_hour"] == 0
+
+    bad = api.post(
+        "/api/v1/planning/preview",
+        json={
+            "mode": "reschedule",
+            "from": (today + timedelta(days=3)).isoformat(),
+            "to": today.isoformat(),
+            "expected_version": plan["version"],
+        },
+    )
+    assert bad.status_code == 400
+    assert bad.json()["code"] == "INVALID_DATE_RANGE"
