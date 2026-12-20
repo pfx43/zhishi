@@ -40,12 +40,20 @@ const GRAPH = {
   ],
 }
 
-function makeDiagnosis(params = new URLSearchParams("tab=map")): Diagnosis {
+function makeDiagnosis(
+  params = new URLSearchParams("tab=map"),
+  overrides: Partial<Diagnosis> = {},
+): Diagnosis {
+  const graphView = params.get("view") === "star" ? "star" : "stages"
   return {
     params,
     change: vi.fn(),
     map: true,
-    onlyVisited: false,
+    graphView,
+    onlyVisited: params.get("onlyVisited") === "1",
+    showFrontier: params.get("frontier") === "1",
+    includeCross: params.get("cross") !== "0",
+    starDomain: params.get("domain") || "",
     domain: "higher_math",
     selected: { domain: "higher_math", domain_label: "高等数学", mastery_avg: 0.7, node_count: 5, visited_count: 4 },
     related: [{ domain: "higher_math", domain_label: "高等数学", mastery_avg: 0.7, node_count: 5, visited_count: 4 }],
@@ -56,6 +64,18 @@ function makeDiagnosis(params = new URLSearchParams("tab=map")): Diagnosis {
     expire: vi.fn(),
     graph: GRAPH,
     graphLoading: false,
+    footprint: {
+      nodes: [
+        { id: "higher_math:极限概念", name: "极限概念", domain: "higher_math", domain_label: "高等数学", mastery: 0.85, visited: true, status: "mastered" as const },
+        { id: "higher_math:洛必达法则", name: "洛必达法则", domain: "higher_math", domain_label: "高等数学", mastery: 0.38, visited: true, status: "risk" as const },
+        { id: "discrete_math:集合运算", name: "集合运算", domain: "discrete_math", domain_label: "离散数学", mastery: 0.86, visited: true, status: "mastered" as const },
+      ],
+      edges: [
+        { source: "higher_math:极限概念", target: "higher_math:洛必达法则", kind: "inner" as const },
+        { source: "higher_math:极限概念", target: "discrete_math:集合运算", kind: "cross" as const },
+      ],
+    },
+    footprintLoading: false,
     missing: false,
     graphError: false,
     fallback: false,
@@ -68,6 +88,7 @@ function makeDiagnosis(params = new URLSearchParams("tab=map")): Diagnosis {
       domain_summary: [],
     },
     tasks: [],
+    ...overrides,
   } as unknown as Diagnosis
 }
 
@@ -118,6 +139,77 @@ describe("KnowledgeMapView · 无框 L1 知识地图重构", () => {
     const detailBtn = screen.getByRole("button", { name: "查看详情" })
     fireEvent.click(detailBtn)
     expect(d.change).toHaveBeenCalledWith({ node: "higher_math:洛必达法则" })
+  })
+
+  it("先修图切换「仅看已学」时写入 onlyVisited=1 参数并可正确隐藏未开始节点", () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 })
+    const d = makeDiagnosis()
+    const { rerender } = render(
+      <MemoryRouter>
+        <KnowledgeMapView d={d} tags={[]} />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByRole("button", { name: "多元线性近似" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("switch", { name: "仅看已学" }))
+    expect(d.change).toHaveBeenCalledWith({ onlyVisited: "1" })
+
+    const filtered = makeDiagnosis(new URLSearchParams("tab=map&onlyVisited=1"))
+    rerender(
+      <MemoryRouter>
+        <KnowledgeMapView d={filtered} tags={[]} />
+      </MemoryRouter>,
+    )
+    expect(screen.queryByRole("button", { name: "多元线性近似" })).not.toBeInTheDocument()
+  })
+
+  it("工具条支持「先修图 ↔ 关系图谱」切换；星图隐藏阶段轴、将开关位切换为「显示相邻未学」并联动右侧详情栏", () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 })
+    const dStages = makeDiagnosis()
+    const { rerender } = render(
+      <MemoryRouter>
+        <KnowledgeMapView d={dStages} tags={[]} />
+      </MemoryRouter>,
+    )
+
+    fireEvent.click(screen.getByRole("tab", { name: "关系图谱" }))
+    expect(dStages.change).toHaveBeenCalledWith(expect.objectContaining({ view: "star" }))
+
+    const dStar = makeDiagnosis(new URLSearchParams("tab=map&view=star"))
+    rerender(
+      <MemoryRouter>
+        <KnowledgeMapView d={dStar} tags={[]} />
+      </MemoryRouter>,
+    )
+
+    expect(screen.queryByRole("navigation", { name: "先修阶段" })).not.toBeInTheDocument()
+    expect(screen.getByRole("region", { name: "知识点关系图谱" })).toBeInTheDocument()
+    expect(screen.queryByRole("switch", { name: "仅看已学" })).not.toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole("switch", { name: "显示相邻未学" }))
+    expect(dStar.change).toHaveBeenCalledWith({ frontier: "1" })
+
+    const crossNode = screen.getByRole("button", { name: "集合运算" })
+    fireEvent.pointerDown(crossNode, { button: 0, pointerId: 1 })
+    expect(dStar.change).toHaveBeenCalledWith({ node: "discrete_math:集合运算" })
+    expect(screen.getByRole("complementary", { name: "知识点详情" })).toHaveTextContent("集合运算")
+  })
+
+  it("关系图谱在 0 已学节点时展示诚实冷启动引导空态", () => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1280 })
+    const dEmpty = makeDiagnosis(new URLSearchParams("tab=map&view=star"), {
+      footprint: { nodes: [], edges: [] },
+    })
+    render(
+      <MemoryRouter>
+        <KnowledgeMapView d={dEmpty} tags={[]} />
+      </MemoryRouter>,
+    )
+
+    expect(screen.getByText("还没有点亮任何知识节点")).toBeInTheDocument()
+    expect(screen.getByRole("link", { name: "去刷题" })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole("button", { name: "切到先修图" }))
+    expect(dEmpty.change).toHaveBeenCalledWith(expect.objectContaining({ view: undefined }))
   })
 
   it("阶段窗口按画布宽度计算可见列数并居中激活阶段", () => {

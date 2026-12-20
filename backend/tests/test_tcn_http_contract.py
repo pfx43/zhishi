@@ -168,3 +168,32 @@ def test_verify_rejects_manual_override(env):
     with pytest.raises(AppError) as exc2:
         sync.verify(None, {"node_id": "higher_math:洛必达法则", "outcome": "pass", "evidence_type": "tina_check", "mastery": 1.0})
     assert exc2.value.status_code == 422
+
+
+def test_footprint_graph_visited_frontier_and_domain_filter(env):
+    bridge._transport = _fake_transport()
+    base = analytics.get_footprint_graph(None, include_cross=True)
+    visited_ids = {n["id"] for n in base["nodes"]}
+    assert visited_ids == set(STATES.keys())
+    assert all(n["visited"] is True and n["status"] != "unseen" for n in base["nodes"])
+    assert any(e["source"] == "higher_math:洛必达法则" and e["target"] == "higher_math:0/0型不定式" for e in base["edges"])
+
+    expanded = analytics.get_footprint_graph(None, include_cross=True, include_frontier=True)
+    expanded_ids = {n["id"] for n in expanded["nodes"]}
+    assert visited_ids < expanded_ids
+    frontier_nodes = [n for n in expanded["nodes"] if not n["visited"]]
+    assert frontier_nodes
+    assert all(n["status"] == "unseen" and n["mastery"] is None for n in frontier_nodes)
+    assert all(e["source"] in expanded_ids and e["target"] in expanded_ids for e in expanded["edges"])
+
+    scoped = analytics.get_footprint_graph(None, include_cross=False, include_frontier=True, domain="higher_math")
+    assert all(n["domain"] == "higher_math" for n in scoped["nodes"])
+    assert all(e["kind"] == "inner" for e in scoped["edges"])
+
+    with pytest.raises(AppError) as exc:
+        analytics.get_footprint_graph(None, domain="invalid_xxx")
+    assert exc.value.status_code == 400 and exc.value.code == "INVALID_DOMAIN"
+
+    bridge._transport = _fake_transport(empty=True)
+    bridge.cache_clear(None)
+    assert analytics.get_footprint_graph(None, include_frontier=True) == {"nodes": [], "edges": []}

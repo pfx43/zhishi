@@ -95,6 +95,18 @@ export interface Edge {
   target: string
   weight?: number
 }
+export type GraphViewMode = "stages" | "star"
+export interface FootprintNode extends Point {
+  domain: string
+  domain_label?: string
+}
+export interface FootprintEdge extends Edge {
+  kind: "inner" | "cross"
+}
+export interface FootprintGraph {
+  nodes: FootprintNode[]
+  edges: FootprintEdge[]
+}
 export interface Graph {
   domain: string
   domain_label?: string

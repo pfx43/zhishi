@@ -788,38 +788,109 @@ def get_node(api=None, node_id: str = "") -> dict:
     }
 
 
-def get_footprint_graph(api=None, include_cross: bool | str = True) -> dict:
+def get_footprint_graph(
+    api=None,
+    include_cross: bool | str = True,
+    include_frontier: bool | str = False,
+    domain: str = "",
+) -> dict:
     cross_flag = _parse_bool(include_cross, True)
+    frontier_flag = _parse_bool(include_frontier, False)
+    dom = str(domain or "").strip()
+    if dom and not is_valid_domain(dom):
+        raise _domain_error(dom)
     snap = build_snapshot(api, include_report=True)
-    visited_ids = {nid for nid in snap["visited"] if nid in all_nodes_index()}
-    domains = sorted({nid.split(":", 1)[0] for nid in visited_ids})
-    nodes_out: list[dict] = []
-    for nid in sorted(visited_ids):
-        point = _point(snap, nid)
-        info = node_info(nid)
-        nodes_out.append(
-            {
-                "id": nid,
-                "name": info["name"],
-                "domain": info["domain"],
-                "domain_label": info["domain_label"],
-                "status": point["status"],
-                "mastery": point["mastery"],
-            }
-        )
-    edges: list[dict] = []
-    seen_edges: set[tuple[str, str, str]] = set()
-    for domain in domains:
-        graph = load_domain_graph(domain)
+    if snap["total_steps"] <= 0:
+        return {"nodes": [], "edges": []}
+    index = all_nodes_index()
+    visited_ids = {
+        nid
+        for nid in snap["visited"]
+        if nid in index and (not dom or index[nid]["domain"] == dom)
+    }
+    if not visited_ids:
+        return {"nodes": [], "edges": []}
+
+    visited_domains = sorted({index[nid]["domain"] for nid in visited_ids})
+    candidate_inner: list[tuple[str, str, float]] = []
+    candidate_cross: list[tuple[str, str, float]] = []
+    for d_id in visited_domains:
+        graph = load_domain_graph(d_id)
         for e in graph["inner_edges"]:
             s, t = e.get("source"), e.get("target")
-            if s in visited_ids and t in visited_ids and (s, t, "inner") not in seen_edges:
-                seen_edges.add((s, t, "inner"))
-                edges.append({"source": s, "target": t, "kind": "inner", "weight": float(e.get("weight", 1.0))})
-        if cross_flag:
+            if s and t:
+                candidate_inner.append((s, t, float(e.get("weight", 1.0))))
+    if cross_flag and not dom:
+        for d_id in ALL_DOMAINS:
+            graph = load_domain_graph(d_id)
             for e in graph["cross_edges"]:
                 s, t = e.get("source"), e.get("target")
-                if s in visited_ids and t in visited_ids and (s, t, "cross") not in seen_edges:
-                    seen_edges.add((s, t, "cross"))
-                    edges.append({"source": s, "target": t, "kind": "cross", "weight": float(e.get("weight", 1.0))})
+                if s and t and (s in visited_ids or t in visited_ids):
+                    candidate_cross.append((s, t, float(e.get("weight", 1.0))))
+
+    frontier_ids: set[str] = set()
+    if frontier_flag:
+        for s, t, _w in candidate_inner:
+            if s in visited_ids and t not in visited_ids and t in index and (not dom or index[t]["domain"] == dom):
+                frontier_ids.add(t)
+            elif t in visited_ids and s not in visited_ids and s in index and (not dom or index[s]["domain"] == dom):
+                frontier_ids.add(s)
+        if cross_flag and not dom:
+            for s, t, _w in candidate_cross:
+                if s in visited_ids and t not in visited_ids and t in index:
+                    frontier_ids.add(t)
+                elif t in visited_ids and s not in visited_ids and s in index:
+                    frontier_ids.add(s)
+
+    included_ids = visited_ids | frontier_ids
+    nodes_out: list[dict] = []
+    for nid in sorted(included_ids):
+        info = index[nid]
+        if nid in visited_ids:
+            point = _point(snap, nid)
+            nodes_out.append(
+                {
+                    "id": nid,
+                    "name": info["name"],
+                    "domain": info["domain"],
+                    "domain_label": info["domain_label"],
+                    "status": point["status"],
+                    "mastery": point["mastery"],
+                    "visited": True,
+                    "confidence": point["confidence"],
+                    "attempts": point["attempts"],
+                    "correct": point["correct"],
+                    "wrong": point["wrong"],
+                    "unknown": point["unknown"],
+                }
+            )
+        else:
+            nodes_out.append(
+                {
+                    "id": nid,
+                    "name": info["name"],
+                    "domain": info["domain"],
+                    "domain_label": info["domain_label"],
+                    "status": "unseen",
+                    "mastery": None,
+                    "visited": False,
+                    "confidence": None,
+                    "attempts": 0,
+                    "correct": 0,
+                    "wrong": 0,
+                    "unknown": 0,
+                }
+            )
+
+    edges: list[dict] = []
+    seen_edges: set[tuple[str, str, str]] = set()
+    for s, t, w in candidate_inner:
+        if s in included_ids and t in included_ids and (s in visited_ids or t in visited_ids) and (s, t, "inner") not in seen_edges:
+            seen_edges.add((s, t, "inner"))
+            edges.append({"source": s, "target": t, "kind": "inner", "weight": w})
+    if cross_flag and not dom:
+        for s, t, w in candidate_cross:
+            if s in included_ids and t in included_ids and (s in visited_ids or t in visited_ids) and (s, t, "cross") not in seen_edges:
+                seen_edges.add((s, t, "cross"))
+                edges.append({"source": s, "target": t, "kind": "cross", "weight": w})
     return {"nodes": nodes_out, "edges": edges}

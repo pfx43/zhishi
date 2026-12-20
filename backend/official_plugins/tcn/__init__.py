@@ -37,8 +37,17 @@ def register(api) -> None:
     def node(node_id: str = "") -> dict:
         return analytics.get_node(api, node_id=node_id)
 
-    def footprint_graph(include_cross: bool = True) -> dict:
-        return analytics.get_footprint_graph(api, include_cross=include_cross)
+    def footprint_graph(
+        include_cross: bool = True,
+        include_frontier: bool = False,
+        domain: str = "",
+    ) -> dict:
+        return analytics.get_footprint_graph(
+            api,
+            include_cross=include_cross,
+            include_frontier=include_frontier,
+            domain=domain,
+        )
 
     def sync_status(session_id: str | None = None) -> dict:
         return sync.sync_status(api, session_id=session_id)

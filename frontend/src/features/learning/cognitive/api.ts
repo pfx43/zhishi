@@ -1,5 +1,5 @@
 import { request } from "@/lib/api"
-import type { Summary, Gap, Vulnerability, Violation, Graph, Detail, Sync, Check, Status } from "./types"
+import type { Summary, Gap, Vulnerability, Violation, Graph, FootprintGraph, Detail, Sync, Check, Status } from "./types"
 
 type Items<T> = { total: number; items: T[] }
 
@@ -26,6 +26,14 @@ export const cognitiveApi = {
       "GET",
       `/api/v1/plugins/tcn/graph?domain=${encodeURIComponent(domain)}&only_visited=${onlyVisited ? 1 : 0}`,
     ),
+  footprintGraph: (options?: { domain?: string; includeCross?: boolean; includeFrontier?: boolean }) => {
+    const query = new URLSearchParams({
+      include_cross: options?.includeCross === false ? "0" : "1",
+      include_frontier: options?.includeFrontier ? "1" : "0",
+    })
+    if (options?.domain) query.set("domain", options.domain)
+    return request<FootprintGraph>("GET", `/api/v1/plugins/tcn/footprint-graph?${query.toString()}`)
+  },
   node: (id: string) => request<Detail>("GET", `/api/v1/plugins/tcn/node?node_id=${encodeURIComponent(id)}`),
   sync: (sessionId?: string) =>
     sessionId

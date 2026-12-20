@@ -1,18 +1,20 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
-import { ChevronRight, CircleHelp, Maximize2, Minimize2, Search } from "lucide-react"
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react"
+import { ChevronRight, CircleHelp, Maximize2, Minimize2, Network, Search, Waypoints } from "lucide-react"
 import { useUI } from "@/context/UIContext"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { cn } from "@/lib/utils"
 import { Button } from "@/components/ui/button"
 import { BottomSheet } from "@/components/ui/bottom-sheet"
 import { SearchInput } from "@/components/ui/search-input"
+import { SegmentedTabs } from "@/components/ui/segmented-tabs"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { Switch } from "@/components/ui/switch"
 import { Spinner } from "@/components/ui/spinner"
 import type { TagStats } from "@/types"
 import { NodeDetailPanel } from "./NodeDetailPanel"
-import { classify, labels, nodeName, percent, type Status } from "./types"
+import { RelationStarCanvas } from "./RelationStarCanvas"
+import { classify, domainName, labels, nodeName, percent, type GraphViewMode, type Point, type Status } from "./types"
 import { stageLayout } from "./stageLayout"
 import { buildStageWindow, computeVisibleStageCount } from "./mapMotion"
 import {
@@ -43,7 +45,7 @@ type Filter = Status | "all"
 function StatusFilter({ value, change }: { value: Filter; change: (value: Filter) => void }) {
   return (
     <Select value={value} onValueChange={(v) => change(v as Filter)}>
-      <SelectTrigger className="h-8 w-[112px] text-[13px] max-md:min-h-11 max-md:w-auto" aria-label="按掌握状态筛选">
+      <SelectTrigger className="h-8 w-[108px] text-[12.5px] max-md:min-h-11 max-md:w-auto" aria-label="按掌握状态筛选">
         <SelectValue />
       </SelectTrigger>
       <SelectContent className="z-[100]">
@@ -163,10 +165,10 @@ function PointPicker({
 }
 
 /**
- * 知识地图工作区（DESIGN.md 模板 C/D 无框 L1 连续纸面 × 原 Web 聚焦画布）：
- * - 桌面宽屏（>=1280px 且未开 Tina）：左全幅聚焦画布 + 右 304px 1px 细线常驻详情栏，默认聚焦「下一步」；
- * - 平板/窄屏/开 Tina/全屏：画布占满宽度，点选节点以侧滑抽屉打开详情；
- * - 手机端（<768px）：顶部可横滑阶段进度轴 + 紧凑焦点画布（支持左右滑切阶段）+ 底部焦点条 + 原生 BottomSheet 详情。
+ * 知识地图工作区（DESIGN.md 模板 C/D 无框 L1 连续纸面）：
+ * - 统一承载「先修图」（按先修阶段分层）与「关系图谱」（Obsidian 式力导向星图）；
+ * - 工具条与右侧 1px 细线详情栏常驻不动，仅画布区按静水流体 150ms 柔和切换；
+ * - 同一开关位随视图智能切换：先修图「仅看已学」↔ 关系图谱「显示相邻未学」。
  */
 export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }) {
   const { tinaOpen } = useUI()
@@ -182,6 +184,8 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 })
   const canvasBoxRef = useRef<HTMLDivElement>(null)
 
+  const graphView: GraphViewMode = d.graphView ?? "stages"
+  const isStar = graphView === "star"
   const requested = d.params.get("node") || undefined
   const hero = d.graph.next_nodes?.[0]?.id
   const focusCandidate = requested ?? cursor ?? hero
@@ -194,7 +198,7 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
     const observer = new ResizeObserver(update)
     observer.observe(el)
     return () => observer.disconnect()
-  }, [mode, full])
+  }, [mode, full, graphView])
 
   const maxPerCol = Math.max(
     2,
@@ -210,14 +214,34 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
     maxPerCol,
   )
   const { columns } = layout
-  const points = columns.flatMap((c) => c.all)
+  const stagePoints = columns.flatMap((c) => c.all)
+
+  // 关系图谱（星图）按当前搜索词与状态筛选过滤
+  const starFiltered = useMemo(() => {
+    const rawNodes = d.footprint?.nodes ?? []
+    const rawEdges = d.footprint?.edges ?? []
+    const keyword = (mobile ? "" : q).trim().toLowerCase()
+    const statusFilter = mobile ? "all" : filter
+    const nodes = rawNodes.filter((n) => {
+      if (keyword && !nodeName(n.name).toLowerCase().includes(keyword) && !domainName(n.domain, n.domain_label).toLowerCase().includes(keyword)) {
+        return false
+      }
+      if (statusFilter !== "all" && classify(n) !== statusFilter) return false
+      return true
+    })
+    const ids = new Set(nodes.map((n) => n.id))
+    const edges = rawEdges.filter((e) => ids.has(e.source) && ids.has(e.target))
+    return { nodes, edges }
+  }, [d.footprint, mobile, q, filter])
+
+  const activePool: Point[] = isStar ? starFiltered.nodes : stagePoints
   const focusPoint =
-    points.find((n) => n.id === requested) ??
-    points.find((n) => n.id === cursor) ??
-    points.find((n) => n.id === hero) ??
-    points[0]
+    activePool.find((n) => n.id === requested) ??
+    activePool.find((n) => n.id === cursor) ??
+    activePool.find((n) => n.id === hero) ??
+    activePool[0]
   const activeId = focusPoint?.id
-  const overlaySelected = requested ? points.find((n) => n.id === requested) : undefined
+  const overlaySelected = requested ? activePool.find((n) => n.id === requested) : undefined
 
   const activePointStageIdx = activeId
     ? Math.max(
@@ -254,13 +278,10 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
     const idx = columns.findIndex((c) => c.all.some((n) => n.id === id))
     if (idx >= 0) setActiveStageIdx(idx)
     if (mode === "rail") {
-      // 桌面宽屏常驻右侧详情栏，直接切换焦点
       d.change({ node: id })
     } else if (mobile) {
-      // 手机端首次点击聚焦节点看连线，再次点击已聚焦节点直接拉起详情抽屉
       if (id === activeId) d.change({ node: id })
     } else {
-      // 平板/侧滑抽屉模式：点击直接展开详情
       d.change({ node: id })
     }
   }
@@ -294,7 +315,7 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
         if (mode !== "rail" && requested) closeDetail()
         return
       }
-      if (picker !== undefined) return
+      if (picker !== undefined || isStar) return
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return
       const tag = document.activeElement?.tagName
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return
@@ -303,15 +324,33 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
     }
     window.addEventListener("keydown", onKey)
     return () => window.removeEventListener("keydown", onKey)
-  }, [columns.length, full, mode, picker, requested])
+  }, [columns.length, full, isStar, mode, picker, requested])
 
   const visited = d.graph.nodes.filter((n) => classify(n) !== "unseen").length
   const total = d.graph.nodes.length
+  const starVisitedTotal = (d.footprint?.nodes ?? []).filter((n) => classify(n) !== "unseen").length
   const pickerColumns = picker === "all" ? columns : columns.filter((c) => c.number === picker)
-  const focusStageNumber = columns[activePointStageIdx]?.number
+  const focusStageNumber =
+    !isStar && activeId && columns.some((c) => c.all.some((n) => n.id === activeId))
+      ? columns[activePointStageIdx]?.number
+      : undefined
   const focusStatus = focusPoint ? classify(focusPoint) : undefined
+  const focusDomain =
+    focusPoint && "domain" in focusPoint && typeof focusPoint.domain === "string"
+      ? focusPoint.domain
+      : focusPoint?.id.split(":")[0] || d.domain
+  const hasFilter = Boolean(q.trim() || filter !== "all")
 
-  const emptyState = (
+  const switchGraphView = (next: string) => {
+    const nextView: GraphViewMode = next === "star" ? "star" : "stages"
+    d.change({
+      view: nextView === "star" ? "star" : undefined,
+      // 切到关系图谱时保持已选节点；若之前未显式选学科，自动开放全学科星图
+      domain: nextView === "star" ? d.params.get("domain") || undefined : d.domain || undefined,
+    })
+  }
+
+  const emptyStageState = (
     <div className="flex flex-1 flex-col items-center justify-center gap-3 px-6 py-12 text-center">
       {d.graphLoading ? (
         <div className="flex items-center gap-2 text-[13.5px] text-ink-soft">
@@ -325,7 +364,9 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
               ? d.graphError
                 ? "知识地图暂时没拉取出来，再试一次就好。"
                 : "这个学科暂时还没有先修知识图谱。"
-              : "当前筛选条件下没有匹配的知识点。"}
+              : d.onlyVisited && !hasFilter
+                ? "当前学科还没有已接触的知识点。"
+                : "当前筛选条件下没有匹配的知识点。"}
           </p>
           {d.graph.nodes.length === 0 && d.graphError && (
             <Button variant="secondary" size="sm" onClick={() => void d.refresh()}>
@@ -339,10 +380,10 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
               onClick={() => {
                 setQ("")
                 setFilter("all")
-                if (d.onlyVisited) d.change({ visited: undefined })
+                if (d.onlyVisited) d.change({ onlyVisited: undefined })
               }}
             >
-              清空筛选
+              {d.onlyVisited && !hasFilter ? "显示全部节点" : "清空筛选"}
             </Button>
           )}
         </>
@@ -357,24 +398,26 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
         full && "fixed inset-0 z-50 bg-surface",
       )}
     >
-      {/* 极简工具条（单行贴边发丝线，去多余盒框） */}
-      <div className="flex min-h-[42px] shrink-0 items-center justify-between gap-2 border-b border-line-light px-3 py-1.5 md:px-4">
+      {/* 紧凑单行工具条：左侧筛选 + 随视图复用开关位，右侧图谱双视图胶囊 + 计数 + 全屏 */}
+      <div className="flex min-h-[44px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line-light px-3 py-1.5 md:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {mobile ? (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              shape="pill"
-              className="min-h-9 shrink-0"
-              onClick={() => setPicker("all")}
-            >
-              <Search className="size-3.5" aria-hidden="true" />
-              查找
-            </Button>
+            !isStar && (
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                shape="pill"
+                className="min-h-9 shrink-0"
+                onClick={() => setPicker("all")}
+              >
+                <Search className="size-3.5" aria-hidden="true" />
+                查找
+              </Button>
+            )
           ) : (
             <>
-              <div className="w-[200px] shrink-0 [&>div]:w-full [&_input]:h-8 [&_input]:text-[13px]">
+              <div className="w-[184px] shrink-0 [&>div]:w-full [&_input]:h-8 [&_input]:text-[12.5px]">
                 <SearchInput
                   aria-label="搜索知识点"
                   placeholder="搜索知识点…"
@@ -385,22 +428,51 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
               <StatusFilter value={filter} change={setFilter} />
             </>
           )}
-          <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[12.5px] text-ink-soft select-none">
-            <Switch
-              checked={d.onlyVisited}
-              onCheckedChange={(v) => d.change({ visited: v ? "1" : undefined })}
-              aria-label="仅看已学"
-            />
-            <span>仅看已学</span>
-          </label>
+
+          {/* 同一开关位按视图智能切换：先修图「仅看已学」↔ 关系图谱「显示相邻未学」 */}
+          {isStar ? (
+            <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[12.5px] text-ink-soft select-none">
+              <Switch
+                checked={Boolean(d.showFrontier)}
+                onCheckedChange={(v) => d.change({ frontier: v ? "1" : undefined })}
+                aria-label="显示相邻未学"
+              />
+              <span>显示相邻未学</span>
+            </label>
+          ) : (
+            <label className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 text-[12.5px] text-ink-soft select-none">
+              <Switch
+                checked={d.onlyVisited}
+                onCheckedChange={(v) => d.change({ onlyVisited: v ? "1" : undefined })}
+                aria-label="仅看已学"
+              />
+              <span>仅看已学</span>
+            </label>
+          )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
-          {!mobile && total > 0 && (
-            <span className="mr-1 text-[12px] tabular-nums text-ink-disabled">
+        <div className="flex shrink-0 items-center gap-2">
+          {!mobile && !isStar && total > 0 && (
+            <span className="hidden text-[12px] tabular-nums text-ink-disabled lg:inline">
               已接触 <b className="font-medium text-ink-soft">{visited}</b> / {total}
             </span>
           )}
+          {!mobile && isStar && starVisitedTotal > 0 && (
+            <span className="hidden text-[12px] tabular-nums text-ink-disabled lg:inline">
+              已点亮 <b className="font-medium text-ink-soft">{starVisitedTotal}</b> 个节点
+            </span>
+          )}
+
+          <SegmentedTabs
+            size="sm"
+            value={graphView}
+            onChange={switchGraphView}
+            tabs={[
+              { value: "stages", label: "先修图", icon: Waypoints },
+              { value: "star", label: "关系图谱", icon: Network },
+            ]}
+          />
+
           <Popover>
             <PopoverTrigger asChild>
               <Button
@@ -408,13 +480,17 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
                 variant="ghost"
                 size="icon-sm"
                 aria-label="查看图谱说明与图例"
-                title="阶段分层与图例"
+                title="图谱说明与图例"
               >
                 <CircleHelp className="size-4" aria-hidden="true" />
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="w-72 space-y-2.5 p-3 text-[12px] leading-relaxed text-ink-soft">
-              <p>阶段按知识点之间的先修依赖分层（不等于教材章节），越靠左越基础，越靠右越进阶。</p>
+              <p>
+                {isStar
+                  ? "关系图谱展示你已接触知识点之间的真实关联（支持跨学科连线）；节点越大表示连接越密，可拖拽、缩放或打开「显示相邻未学」探索 1 跳边界。"
+                  : "先修图按知识点之间的前置依赖从左到右分层（不等于教材章节），越靠左越基础，越靠右越进阶。"}
+              </p>
               <div className="flex flex-wrap gap-x-3 gap-y-1.5 border-t border-line-light pt-2 text-[11.5px] text-ink-soft">
                 <MapLegendItems />
               </div>
@@ -433,8 +509,8 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
         </div>
       </div>
 
-      {/* 轻量阶段进度轴（桌面与手机通用，还原原 Web StageRail） */}
-      {columns.length > 0 && (
+      {/* 阶段进度轴仅在「先修图」展示；切到「关系图谱」时收起，释放完整画布纵高 */}
+      {!isStar && columns.length > 0 && (
         <StageRail
           columns={columns}
           window={stageWindow}
@@ -444,34 +520,50 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
         />
       )}
 
-      {/* 主画布 + 右侧 1px 细线常驻详情栏（桌面宽屏） */}
+      {/* 主画布 + 右侧 1px 细线常驻详情栏（切换先修图/关系图谱时右栏纹丝不动） */}
       <div className="flex min-h-0 flex-1">
         <div ref={canvasBoxRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          {columns.length === 0 ? (
-            emptyState
-          ) : (
-            <StageCanvas
-              columns={columns}
-              edges={layout.edges}
-              window={stageWindow}
-              activeIndex={clampedStageIdx}
-              selectedId={activeId}
-              heroId={hero}
-              compact={mobile}
-              onSelect={handleNodeTap}
-              onStageChange={jumpStage}
-              onOpenStage={(stageNumber) => setPicker(stageNumber)}
-            />
-          )}
+          <div key={graphView} className="flex min-h-0 flex-1 flex-col animate-page-tab">
+            {isStar ? (
+              <RelationStarCanvas
+                nodes={starFiltered.nodes}
+                edges={starFiltered.edges}
+                loading={d.footprintLoading}
+                hasFilter={hasFilter}
+                selectedId={activeId}
+                heroId={hero}
+                compact={mobile}
+                isCrossDomainScope={!d.starDomain}
+                showFrontier={Boolean(d.showFrontier)}
+                includeCross={d.includeCross !== false}
+                onIncludeCrossChange={(v) => d.change({ cross: v ? undefined : "0" })}
+                onToggleFrontier={(v) => d.change({ frontier: v ? "1" : undefined })}
+                onSelect={handleNodeTap}
+                onSwitchToStages={() => switchGraphView("stages")}
+                onClearFilter={() => {
+                  setQ("")
+                  setFilter("all")
+                }}
+              />
+            ) : columns.length === 0 ? (
+              emptyStageState
+            ) : (
+              <StageCanvas
+                columns={columns}
+                edges={layout.edges}
+                window={stageWindow}
+                activeIndex={clampedStageIdx}
+                selectedId={activeId}
+                heroId={hero}
+                compact={mobile}
+                onSelect={handleNodeTap}
+                onStageChange={jumpStage}
+                onOpenStage={(stageNumber) => setPicker(stageNumber)}
+              />
+            )}
+          </div>
 
-          {/* 桌面端底部极简图例栏（1px 发丝线，无卡片框） */}
-          {!mobile && columns.length > 0 && (
-            <div className="flex shrink-0 flex-wrap items-center gap-x-4 gap-y-1 border-t border-line-light bg-surface px-4 py-1.5 text-[11px] text-ink-disabled">
-              <MapLegendItems />
-            </div>
-          )}
-
-          {/* 手机端底部焦点操作条（点击拉起原生 BottomSheet） */}
+          {/* 手机端底部焦点操作条（两种图谱统一复用） */}
           {mobile && focusPoint && focusStatus && (
             <div className="flex shrink-0 items-center justify-between gap-2 border-t border-line-light bg-surface px-3.5 py-2">
               <div className="flex min-w-0 items-center gap-2">
@@ -496,21 +588,16 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
           )}
         </div>
 
-        {/* 桌面宽屏右侧 1px 细线常驻详情栏（零布局抖动，默认聚焦「下一步」） */}
+        {/* 桌面宽屏右侧 1px 细线常驻详情栏（去重栏头，直出节点内容） */}
         {mode === "rail" && focusPoint && (
           <aside
             aria-label="知识点详情"
             className="flex w-[304px] shrink-0 flex-col border-l border-line-light bg-surface"
           >
-            <div className="flex h-10 shrink-0 items-center justify-between border-b border-line-light px-4">
-              <span className="text-[13px] font-semibold text-ink">知识点详情</span>
-              {focusStageNumber && (
-                <span className="text-[11.5px] tabular-nums text-ink-disabled">阶段 {focusStageNumber}</span>
-              )}
-            </div>
             <div className="min-h-0 flex-1 overflow-y-auto">
               <NodeDetailPanel
                 point={focusPoint}
+                domain={focusDomain}
                 d={d}
                 tags={tags}
                 stage={focusStageNumber}
@@ -533,9 +620,18 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
           {overlaySelected && (
             <NodeDetailPanel
               point={overlaySelected}
+              domain={
+                "domain" in overlaySelected && typeof overlaySelected.domain === "string"
+                  ? overlaySelected.domain
+                  : overlaySelected.id.split(":")[0] || d.domain
+              }
               d={d}
               tags={tags}
-              stage={columns.find((c) => c.all.some((n) => n.id === overlaySelected.id))?.number}
+              stage={
+                !isStar
+                  ? columns.find((c) => c.all.some((n) => n.id === overlaySelected.id))?.number
+                  : undefined
+              }
               select={openDetail}
               onAsk={closeDetail}
             />

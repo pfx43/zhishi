@@ -6,7 +6,8 @@ import { PLUGINS_CHANGED_EVENT, notifyPluginsChanged } from "@/features/settings
 import type { DailyTaskItem } from "@/types"
 import { cognitiveApi as api } from "./api"
 import { diagnosisModel } from "./stageLayout"
-import type { Summary, Sync, Graph, Gap, Vulnerability, Violation, Kind } from "./types"
+import { buildFallbackFootprintGraph } from "./starGraphPhysics"
+import type { Summary, Sync, Graph, FootprintGraph, GraphViewMode, Gap, Vulnerability, Violation, Kind } from "./types"
 
 export function findDiagnosis(status: PluginsStatus) {
   return [...(status.builtin ?? []), ...(status.external ?? [])].find((p) => p.plugin_id === "tcn")
@@ -54,7 +55,8 @@ export function useCognitiveDiagnosis() {
   const [params, setParams] = useSearchParams()
   const change = (patch: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params)
-    next.delete("view")
+    if (next.get("view") === "list") next.delete("view")
+    if (next.has("visited") && "onlyVisited" in patch) next.delete("visited")
     for (const [k, v] of Object.entries(patch))
       if (v) next.set(k, v)
       else next.delete(k)
@@ -69,13 +71,22 @@ export function useCognitiveDiagnosis() {
   const [data, setData] = useState<Snapshot & { identity?: string | null }>({ mode: "loading" })
   const [busy, setBusy] = useState(false)
   const requested = params.get("domain") || ""
-  const onlyVisited = params.get("onlyVisited") === "1"
+  const onlyVisited = params.get("onlyVisited") === "1" || params.get("visited") === "1"
   const map = params.get("tab") === "map"
+  const graphView: GraphViewMode = params.get("view") === "star" ? "star" : "stages"
+  const showFrontier = params.get("frontier") === "1"
+  const includeCross = params.get("cross") !== "0"
   const [lookup, setLookup] = useState<{ key: string; graph?: Graph; missing?: boolean; stale?: boolean }>()
+  const [footprintLookup, setFootprintLookup] = useState<{
+    key: string
+    graph?: FootprintGraph
+    fallback?: boolean
+  }>()
   const [expired, setExpired] = useState(false)
   const expire = useCallback(() => {
     setExpired(true)
     setLookup(undefined)
+    setFootprintLookup(undefined)
     setData({ mode: "logged_out", identity: username })
   }, [username])
 
@@ -84,11 +95,15 @@ export function useCognitiveDiagnosis() {
     if (authPhase !== "authed") {
       setData({ mode: authPhase === "unknown" ? "loading" : "logged_out", identity: username })
       setLookup(undefined)
+      setFootprintLookup(undefined)
       return
     }
     function commit(snapshot: Snapshot) {
       if (!live) return
-      if (!snapshot.summary) setLookup(undefined)
+      if (!snapshot.summary) {
+        setLookup(undefined)
+        setFootprintLookup(undefined)
+      }
       setData({ ...snapshot, identity: username })
     }
     async function run() {
@@ -210,6 +225,52 @@ export function useCognitiveDiagnosis() {
     }
   }, [domain, summary, key, expired, expire])
   const graphResult = lookup?.key === key ? lookup : undefined
+  const activeGraph = graphResult?.graph ?? model.graph
+  const starDomain = selected?.domain ?? ""
+  const footprintKey = JSON.stringify([
+    username,
+    snapshot.owner,
+    starDomain,
+    includeCross,
+    showFrontier,
+    summary?.total_steps === 0,
+    revision,
+  ])
+  useEffect(() => {
+    if (!map || graphView !== "star" || !summary || expired) return
+    if (summary.total_steps === 0) {
+      setFootprintLookup({ key: footprintKey, graph: { nodes: [], edges: [] } })
+      return
+    }
+    let live = true
+    api
+      .footprintGraph({
+        domain: starDomain || undefined,
+        includeCross,
+        includeFrontier: showFrontier,
+      })
+      .then((fg) => {
+        if (!Array.isArray(fg.nodes) || !Array.isArray(fg.edges)) throw new Error("关系图谱暂不可用")
+        if (live) setFootprintLookup({ key: footprintKey, graph: fg })
+      })
+      .catch((error) => {
+        if (!live) return
+        if (unauthorized(error)) return expire()
+        setFootprintLookup({ key: footprintKey, fallback: true })
+      })
+    return () => {
+      live = false
+    }
+  }, [map, graphView, summary, expired, expire, starDomain, includeCross, showFrontier, footprintKey])
+
+  const footprintResult = footprintLookup?.key === footprintKey ? footprintLookup : undefined
+  const footprintFallback = useMemo(
+    () => buildFallbackFootprintGraph(activeGraph, showFrontier),
+    [activeGraph, showFrontier],
+  )
+  const footprint: FootprintGraph = footprintResult?.graph ?? footprintFallback
+  const footprintLoading = Boolean(map && graphView === "star" && summary && !footprintResult)
+
   const items = model.items.filter(
     (i) => (!selected || i.domain === selected.domain) && related.some((d) => d.domain === i.domain),
   )
@@ -219,7 +280,11 @@ export function useCognitiveDiagnosis() {
     params,
     change,
     map,
+    graphView,
     onlyVisited,
+    showFrontier,
+    includeCross,
+    starDomain,
     domain,
     selected,
     related,
@@ -228,8 +293,10 @@ export function useCognitiveDiagnosis() {
     refresh,
     busy,
     expire,
-    graph: graphResult?.graph ?? model.graph,
+    graph: activeGraph,
     graphLoading: !!domain && !graphResult,
+    footprint,
+    footprintLoading,
     missing: graphResult?.missing,
     graphError: !!graphResult && !graphResult.missing && (!graphResult.graph || !!graphResult.stale),
     fallback: !graphResult?.graph,

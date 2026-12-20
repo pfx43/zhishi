@@ -109,69 +109,120 @@ export function PointActions({
   const count = detail.matched_question_count
   const tag = detail.matched_tags?.[0] || detail.name
   const noQuestions = count === 0 && !task
+
+  if (compact) {
+    return (
+      <div className="flex flex-wrap items-center gap-2">
+        {noQuestions ? (
+          <>
+            <p className="w-full text-small text-ink-soft">本地题库里暂时没有「{detail.name}」的相关题目。</p>
+            <Button
+              size="sm"
+              shape="pill"
+              onClick={() => ask("请先精讲核心，再出 1～3 道递进摸底题，等我独立作答。")}
+            >
+              让 Tina 讲一遍并出题
+            </Button>
+            <Button variant="secondary" size="sm" asChild>
+              <Link to="/library">去资料页上传/出题</Link>
+            </Button>
+          </>
+        ) : task ? (
+          <Button size="sm" shape="pill" asChild>
+            <Link to={resolveTaskRoute(task)}>去完成</Link>
+          </Button>
+        ) : loading ? (
+          <Button size="sm" shape="pill" disabled>
+            匹配中…
+          </Button>
+        ) : (
+          <Button size="sm" shape="pill" asChild>
+            <Link to={"/practice?tab=weak&tag=" + encodeURIComponent(tag)}>
+              {status === "familiar" ? "去验证" : "去练题"}
+            </Link>
+          </Button>
+        )}
+        {!noQuestions && (
+          <Button
+            size="sm"
+            variant="secondary"
+            shape="pill"
+            onClick={() => ask("请从前置断点讲起，讲完只提供一道可选自测题。")}
+          >
+            问 Tina
+          </Button>
+        )}
+      </div>
+    )
+  }
+
   return (
-    <div className={compact ? "flex flex-wrap items-center gap-2" : "grid gap-2"}>
+    <div className="space-y-2.5">
       {noQuestions ? (
-        <>
-          <p className="w-full text-small text-ink-soft">本地题库里暂时没有「{detail.name}」的相关题目。</p>
+        <div className="space-y-2">
+          <p className="text-small text-ink-soft">本地题库里暂时没有「{detail.name}」的相关题目。</p>
           <Button
             size="sm"
             shape="pill"
+            className="w-full"
             onClick={() => ask("请先精讲核心，再出 1～3 道递进摸底题，等我独立作答。")}
           >
             让 Tina 讲一遍并出题
           </Button>
-          <Button variant="secondary" size="sm" asChild>
+          <Button variant="secondary" size="sm" shape="pill" className="w-full" asChild>
             <Link to="/library">去资料页上传/出题</Link>
           </Button>
-        </>
-      ) : task ? (
-        <Button size="sm" shape="pill" asChild>
-          <Link to={resolveTaskRoute(task)}>{compact ? "去完成" : "去完成今日任务"}</Link>
-        </Button>
-      ) : loading ? (
-        <Button size="sm" disabled>
-          匹配中…
-        </Button>
+        </div>
       ) : (
-        <Button size="sm" shape="pill" asChild>
-          <Link to={"/practice?tab=weak&tag=" + encodeURIComponent(tag)}>
-            {status === "familiar" ? "去验证" : "去练题"}
-            {!compact && count != null && `（${count} 题）`}
-          </Link>
-        </Button>
-      )}
-      {!noQuestions && (
-        <Button
-          size="sm"
-          variant="secondary"
-          onClick={() => ask("请从前置断点讲起，讲完只提供一道可选自测题。")}
-        >
-          {compact ? "问 Tina" : "让 Tina 讲解"}
-        </Button>
-      )}
-      {!compact && (
-        <>
+        <div className="grid grid-cols-2 gap-2">
+          {task ? (
+            <Button size="sm" shape="pill" asChild>
+              <Link to={resolveTaskRoute(task)}>完成今日任务</Link>
+            </Button>
+          ) : loading ? (
+            <Button size="sm" shape="pill" disabled>
+              匹配中…
+            </Button>
+          ) : (
+            <Button size="sm" shape="pill" asChild>
+              <Link to={"/practice?tab=weak&tag=" + encodeURIComponent(tag)}>
+                {status === "familiar" ? "去验证" : "去练题"}
+                {count != null && `（${count}）`}
+              </Link>
+            </Button>
+          )}
           <Button
-            variant="ghost"
             size="sm"
-            onClick={() =>
-              ask(
-                "请用一两句追问或一道题核验当前判断。若只能在对话中核验，请提醒我继续作答后状态会自动更新。",
-              )
-            }
+            variant="secondary"
+            shape="pill"
+            onClick={() => ask("请从前置断点讲起，讲完只提供一道可选自测题。")}
           >
-            判断不准？让 Tina 核验
+            Tina 讲解
           </Button>
-          <p className="text-caption text-ink-disabled">对话核验后，继续作答可自动更新状态。</p>
-        </>
+        </div>
       )}
+      <div className="space-y-1 pt-0.5 text-center">
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-8 w-full text-[12.5px] text-ink-soft"
+          onClick={() =>
+            ask(
+              "请用一两句追问或一道题核验当前判断。若只能在对话中核验，请提醒我继续作答后状态会自动更新。",
+            )
+          }
+        >
+          判断不准？让 Tina 核验
+        </Button>
+        <p className="text-[11.5px] text-ink-disabled">对话核验后，继续作答可自动更新状态。</p>
+      </div>
     </div>
   )
 }
 
 export function NodeDetailPanel({
   point,
+  domain,
   d,
   tags,
   stage,
@@ -179,13 +230,15 @@ export function NodeDetailPanel({
   onAsk,
 }: {
   point: Point
+  domain?: string
   d: Diagnosis
   tags: TagStats[]
   stage?: number
   select: (id: string) => void
   onAsk: () => void
 }) {
-  const { detail, loading, approximate } = usePointDetail(point, d.domain, d, tags)
+  const effectiveDomain = domain || point.id.split(":")[0] || d.domain
+  const { detail, loading, approximate } = usePointDetail(point, effectiveDomain, d, tags)
   const status = classify(detail)
   const task = todayTask(d.tasks ?? [], point)
   const evidence = evidenceText(detail.local_evidence ?? detail)
@@ -193,40 +246,46 @@ export function NodeDetailPanel({
   function links(title: string, nodes: Point[]) {
     if (!nodes.length) return null
     return (
-      <section className="py-4">
-        <h4 className="mb-1 font-medium">
+      <section className="py-3.5">
+        <h4 className="mb-1.5 text-[12.5px] font-medium text-ink-soft">
           {title}（{nodes.length}）
         </h4>
-        {nodes.map((n) => (
-          <button
-            className="flex min-h-11 w-full items-center justify-between gap-2 rounded-sm text-left hover:bg-hover-soft focus-ring"
-            key={n.id}
-            onClick={() => select(n.id)}
-          >
-            <span className="break-all">{nodeName(n.name)}</span>
-            <StateBadge status={classify(n, d.summary?.total_steps)} />
-          </button>
-        ))}
+        <div className="space-y-0.5">
+          {nodes.map((n) => (
+            <button
+              className="flex min-h-10 w-full items-center justify-between gap-2 rounded-sm px-2 -mx-2 text-left transition-colors duration-[140ms] ease-out-snappy can-hover:hover:bg-hover-soft focus-ring"
+              key={n.id}
+              onClick={() => select(n.id)}
+            >
+              <span className="break-words text-[13.5px] text-ink">{nodeName(n.name)}</span>
+              <StateBadge status={classify(n, d.summary?.total_steps)} />
+            </button>
+          ))}
+        </div>
       </section>
     )
   }
   return (
     <div className="divide-y divide-line-light pb-6 text-[13.5px] tabular-nums md:px-4 max-md:text-[15px]">
-      <section className="space-y-2 py-4">
-        <h3 className="break-all text-[20px] font-semibold">{detail.name}</h3>
-        <p className="text-ink-soft">
+      <section className="space-y-2.5 py-4">
+        <p className="text-[12px] text-ink-disabled">
           {domainName(detail.domain, detail.domain_label)}
-          {stage && " · 阶段 " + stage}
+          {stage != null && ` · 阶段 ${stage}`}
         </p>
+        <h3 className="break-words text-[19px] font-semibold leading-snug tracking-tight text-ink">
+          {detail.name}
+        </h3>
         <div className="flex flex-wrap items-center gap-2">
           <StateBadge status={status} />
-          {status !== "unseen" && "掌握度 " + percent(detail.mastery)}
+          {status !== "unseen" && (
+            <span className="text-[13px] font-medium text-ink-soft">掌握度 {percent(detail.mastery)}</span>
+          )}
           {task && <Badge variant="primary">已在今日</Badge>}
         </div>
       </section>
-      <section className="space-y-2 py-4">
-        <h4 className="font-medium">判断依据</h4>
-        <p className="text-ink-soft">
+      <section className="space-y-1.5 py-3.5">
+        <h4 className="text-[12.5px] font-medium text-ink-soft">判断依据</h4>
+        <p className="leading-relaxed text-ink">
           {evidence ||
             (loading
               ? "正在读取作答记录…"
@@ -237,12 +296,12 @@ export function NodeDetailPanel({
                   : "来自账号云端学习记录，本机暂无作答明细")}
         </p>
         {confidence != null && status !== "unseen" && (
-          <p title={"置信度 " + confidence}>
-            置信度{confidence >= 0.8 ? "较高" : confidence >= 0.5 ? "中等" : "较低"}
+          <p className="text-[12px] text-ink-disabled" title={"置信度 " + confidence}>
+            置信度：{confidence >= 0.8 ? "较高" : confidence >= 0.5 ? "中等" : "较低"}
           </p>
         )}
         {approximate && (
-          <p className="text-caption text-ink-disabled">
+          <p className="text-[12px] text-ink-disabled">
             根据现有先修关系和本地同名标签估算，题量以刷题页为准。
           </p>
         )}

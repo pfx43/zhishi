@@ -20,18 +20,23 @@ import { setDiagnosisEnabled, type Diagnosis } from "./useCognitiveDiagnosis"
 
 export function DomainPicker({ d }: { d: Diagnosis }) {
   if (!d.related.length) return null
+  const isStar = d.map && d.graphView === "star"
+  const allowAll = !d.map || isStar
   return (
     <Select
-      value={d.map ? d.domain : (d.selected?.domain ?? "all")}
+      value={allowAll ? (d.selected?.domain ?? "all") : d.domain}
       onValueChange={(v) => d.change({ domain: v === "all" ? undefined : v, node: undefined })}
     >
-      <SelectTrigger aria-label="选择学科" className="max-md:min-h-11 max-md:min-w-0 max-md:max-w-[38vw] [&>span]:truncate">
+      <SelectTrigger
+        aria-label="选择学科"
+        className="h-8 text-[13px] max-md:min-h-11 max-md:min-w-0 max-md:max-w-[38vw] [&>span]:truncate"
+      >
         <SelectValue />
       </SelectTrigger>
-      <SelectContent>
-        {!d.map && (
+      <SelectContent className="z-[100]">
+        {allowAll && (
           <SelectItem className="max-md:min-h-11" value="all">
-            全部学科
+            {isStar && d.related.length > 1 ? "全部学科（含跨学科）" : "全部学科"}
           </SelectItem>
         )}
         {d.related.map((s) => (

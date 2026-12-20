@@ -14,7 +14,6 @@ import { useCognitiveDiagnosis } from "./cognitive/useCognitiveDiagnosis"
 import { CognitiveOverviewSection, DiagnosisNotice, DomainPicker, SyncButton } from "./cognitive/CognitiveOverviewSection"
 import { KnowledgeMapView, useWidth } from "./cognitive/KnowledgeMapView"
 import { AppShell } from "@/components/layout/AppShell"
-import { PageHeader } from "@/components/blocks/PageHeader"
 import { SectionHeader } from "@/components/blocks/SectionHeader"
 import { EmptyState } from "@/components/ui/empty-state"
 import { Alert, AlertDescription } from "@/components/ui/alert"
@@ -138,93 +137,100 @@ export function LearningAnalyticsPage() {
   const accuracyDisplay = formatAccuracy(questions?.accuracy_rate)
 
   const map = !!(d.map && d.summary && d.domain)
-  const controls = d.summary && d.domain && (
-    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 py-2 max-md:flex-1 max-md:flex-nowrap">
-      <SegmentedTabs
-        className="shrink-0 max-md:[&_button]:min-h-11 max-md:[&_button]:px-2.5"
-        tabs={[{ label: "概览", value: "overview" }, { label: "知识地图", value: "map" }]}
-        value={map ? "map" : "overview"}
-        onChange={tab => d.change({ tab, node: undefined })}
-      />
-      <DomainPicker d={d} />
-    </div>
-  )
-  if (map) {
-    return (
-      <AppShell noPadding maxWidth={null} mobileSurface="paper">
-        <div className="flex h-full flex-col max-md:pb-24 animate-content-reveal">
-          <div className="flex flex-wrap items-center justify-between gap-x-4 border-b border-line-light px-4 max-md:gap-x-1 max-md:px-2">
-            <h1 className="text-[20px] font-semibold max-md:sr-only">学情</h1>
-            {controls}
-            <SyncButton d={d} />
-          </div>
-          {d.mode === "offline" && <DiagnosisNotice d={d} hasPractice={hasPractice} />}
-          <KnowledgeMapView key={d.domain} d={d} tags={byTag} />
-        </div>
-      </AppShell>
-    )
-  }
-
-  if (loading) {
-    return (
-      <AppShell maxWidth={960}>
-        <PageHeader title="学情" subtitle="看看这段时间的进步，顺手找出最值得补的知识点">
-          <Badge variant="neutral" size="md">
-            加载中
-          </Badge>
-        </PageHeader>
-        <div className="space-y-6 border-t border-line-light py-6" aria-busy="true" aria-label="正在读取学情数据">
-          <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
-            <Skeleton className="h-[72px] w-full rounded-xl" />
-            <Skeleton className="h-[72px] w-full rounded-xl" />
-            <Skeleton className="h-[72px] w-full rounded-xl" />
-            <Skeleton className="h-[72px] w-full rounded-xl" />
-          </div>
-          <Skeleton className="h-[116px] w-full rounded-xl" />
-          <div className="space-y-3">
-            <Skeleton className="h-10 w-full rounded-lg" />
-            <Skeleton className="h-10 w-full rounded-lg" />
-            <Skeleton className="h-10 w-full rounded-lg" />
-          </div>
-        </div>
-      </AppShell>
-    )
-  }
-
-  if (error) {
-    return (
-      <AppShell maxWidth={960}>
-        <PageHeader title="学情" subtitle="看看这段时间的进步，顺手找出最值得补的知识点" />
-        <div className="border-t border-line-light py-12 text-center">
-          <p className="mb-4 text-body text-danger">{error}</p>
-          <Button variant="secondary" onClick={() => window.location.reload()}>
-            重试
-          </Button>
-        </div>
-      </AppShell>
-    )
-  }
+  const hasTabs = Boolean(d.summary && d.domain)
 
   return (
-    <AppShell maxWidth={960} mobileSurface="grouped">
-      <PageHeader title="学情" subtitle={d.diagnosed ? "看清当前掌握状态与前置断点，随时加练复盘" : "看看这段时间的进步，顺手找出最值得补的知识点"}>
-        <div className="flex flex-wrap items-center gap-2">
-          {d.summary && <SyncButton d={d} />}
-          <Button variant="primary" size="sm" onClick={() => navigate("/practice")}>
-            去刷题
-          </Button>
-          <Button variant="secondary" size="sm" onClick={() => navigate("/library")}>
-            去资料
-          </Button>
-        </div>
-      </PageHeader>
+    <AppShell noPadding maxWidth={null} mobileSurface={map ? "paper" : "grouped"}>
+      <div className="flex h-full min-h-0 flex-col bg-surface max-md:bg-transparent">
+        {/* 统一持久顶栏：概览 ↔ 知识地图切换时绝不卸载或跳位，SegmentedTabs 胶囊顺滑阻尼滑动 */}
+        <header className="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line-light bg-surface px-4 py-1.5 sm:px-6 max-md:px-3">
+          <div className="flex min-w-0 items-center gap-3 max-md:flex-1 max-md:gap-2">
+            <h1 className="shrink-0 text-[19px] font-semibold tracking-tight text-ink max-md:text-[17px]">
+              学情
+            </h1>
+            {hasTabs && (
+              <SegmentedTabs
+                className="shrink-0 max-md:[&_button]:min-h-10 max-md:[&_button]:px-2.5"
+                tabs={[
+                  { label: "概览", value: "overview" },
+                  { label: "知识地图", value: "map" },
+                ]}
+                value={map ? "map" : "overview"}
+                onChange={(tab) => d.change({ tab, node: undefined })}
+              />
+            )}
+            {hasTabs && <DomainPicker d={d} />}
+          </div>
 
-      {controls}
-      <DiagnosisNotice d={d} hasPractice={hasPractice} />
-      <div className="divide-y divide-line-light animate-content-reveal">
-        {d.diagnosed && (
-          <CognitiveOverviewSection d={d} tags={byTag} mobile={mobile} documents={documentProgress} />
-        )}
+          <div className="flex shrink-0 items-center gap-2">
+            {d.summary && <SyncButton d={d} />}
+            {!map && !loading && !error && (
+              <div className="hidden items-center gap-2 animate-context-fade sm:flex">
+                <Button variant="primary" size="sm" onClick={() => navigate("/practice")}>
+                  去刷题
+                </Button>
+                <Button variant="secondary" size="sm" onClick={() => navigate("/library")}>
+                  去资料
+                </Button>
+              </div>
+            )}
+            {!map && loading && (
+              <Badge variant="neutral" size="md">
+                加载中
+              </Badge>
+            )}
+          </div>
+        </header>
+
+        {map ? (
+          <div key="analytics-map" className="flex min-h-0 flex-1 flex-col animate-page-tab max-md:pb-24">
+            {d.mode === "offline" && (
+              <div className="border-b border-line-light px-4">
+                <DiagnosisNotice d={d} hasPractice={hasPractice} />
+              </div>
+            )}
+            <KnowledgeMapView d={d} tags={byTag} />
+          </div>
+        ) : (
+          <div
+            key="analytics-overview"
+            className="ios-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain animate-page-tab"
+          >
+            <div className="mx-auto w-full max-w-[960px] px-4 pt-4 pb-28 sm:px-6 md:pb-10 lg:px-8">
+              {loading ? (
+                <div className="space-y-6 py-4" aria-busy="true" aria-label="正在读取学情数据">
+                  <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
+                    <Skeleton className="h-[72px] w-full rounded-xl" />
+                    <Skeleton className="h-[72px] w-full rounded-xl" />
+                    <Skeleton className="h-[72px] w-full rounded-xl" />
+                    <Skeleton className="h-[72px] w-full rounded-xl" />
+                  </div>
+                  <Skeleton className="h-[116px] w-full rounded-xl" />
+                  <div className="space-y-3">
+                    <Skeleton className="h-10 w-full rounded-lg" />
+                    <Skeleton className="h-10 w-full rounded-lg" />
+                    <Skeleton className="h-10 w-full rounded-lg" />
+                  </div>
+                </div>
+              ) : error ? (
+                <div className="py-12 text-center">
+                  <p className="mb-4 text-body text-danger">{error}</p>
+                  <Button variant="secondary" onClick={() => window.location.reload()}>
+                    重试
+                  </Button>
+                </div>
+              ) : (
+                <>
+                  <p className="pb-2 text-[13px] text-ink-soft">
+                    {d.diagnosed
+                      ? "看清当前掌握状态与前置断点，随时加练复盘"
+                      : "看看这段时间的进步，顺手找出最值得补的知识点"}
+                  </p>
+                  <DiagnosisNotice d={d} hasPractice={hasPractice} />
+                  <div className="divide-y divide-line-light">
+                    {d.diagnosed && (
+                      <CognitiveOverviewSection d={d} tags={byTag} mobile={mobile} documents={documentProgress} />
+                    )}
         {/* ─── 学习报告（纯发丝线区，零外层大卡片盒） ─── */}
         <section className="py-6 first:pt-2">
           <SectionHeader title="学习报告" subtitle="AI 综合复盘薄弱点，完整报告单独一页阅读">
@@ -567,6 +573,12 @@ export function LearningAnalyticsPage() {
               ))}
             </div>
           </section>
+        )}
+                  </div>
+                </>
+              )}
+            </div>
+          </div>
         )}
       </div>
     </AppShell>

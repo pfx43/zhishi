@@ -217,7 +217,7 @@ export function StageRail({
   return (
     <nav
       aria-label="先修阶段"
-      className="flex shrink-0 items-center gap-1 border-b border-line-light bg-surface px-2 py-1 md:px-4"
+      className="flex shrink-0 items-center gap-1.5 border-b border-line-light bg-surface px-2.5 py-1.5 md:px-4"
     >
       {columns.length > 1 && (
         <button
@@ -225,7 +225,7 @@ export function StageRail({
           aria-label="查看前一阶段"
           disabled={!canPrev}
           onClick={() => onStageChange(Math.max(0, activeIndex - 1))}
-          className="group hidden h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-soft transition-colors can-hover:hover:bg-hover-soft can-hover:hover:text-ink focus-ring disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
+          className="group hidden size-7 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-soft shadow-xs transition-colors duration-[140ms] ease-out-snappy can-hover:hover:border-sea/45 can-hover:hover:text-sea focus-ring disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
         >
           <ArrowLeft className="size-3.5" aria-hidden="true" />
         </button>
@@ -261,9 +261,9 @@ export function StageRail({
                 onClick={() => onStageChange(index)}
                 className={cn(
                   "relative flex min-w-[78px] flex-1 shrink-0 basis-0 flex-col items-center gap-0.5 px-1.5 py-1.5 text-center transition-colors duration-[140ms] ease-out-snappy focus-ring sm:min-w-[104px]",
-                  inWindow && "bg-paper-2/55",
-                  windowStart && "rounded-l-lg",
-                  windowEnd && "rounded-r-lg",
+                  inWindow && "border-y border-line-light/90 bg-paper-2/90",
+                  windowStart && "rounded-l-xl border-l",
+                  windowEnd && "rounded-r-xl border-r",
                   !inWindow && "can-hover:hover:bg-hover-soft",
                 )}
               >
@@ -271,14 +271,14 @@ export function StageRail({
                   <span
                     aria-hidden="true"
                     className={cn(
-                      "absolute right-1/2 top-[15px] h-[1.5px] w-full",
+                      "absolute right-1/2 top-[16px] h-[1.5px] w-full",
                       prevDone ? "bg-sea" : "bg-line-strong",
                     )}
                   />
                 )}
                 <span
                   className={cn(
-                    "relative z-[1] flex size-[20px] items-center justify-center rounded-full bg-surface transition-shadow duration-[140ms]",
+                    "relative z-[1] flex size-[22px] items-center justify-center rounded-full bg-surface transition-shadow duration-[140ms]",
                     kind === "done" && "bg-sea text-action-foreground",
                     (kind === "current" || active) &&
                       kind !== "done" &&
@@ -310,7 +310,7 @@ export function StageRail({
                 <span
                   className={cn(
                     "whitespace-nowrap text-[10.5px] leading-tight tabular-nums",
-                    kind === "current" ? "text-sea" : "text-ink-disabled",
+                    kind === "current" ? "font-medium text-sea" : "text-ink-disabled",
                   )}
                 >
                   {subtitle}
@@ -338,7 +338,7 @@ export function StageRail({
           aria-label="查看后一阶段"
           disabled={!canNext}
           onClick={() => onStageChange(Math.min(columns.length - 1, activeIndex + 1))}
-          className="group hidden h-8 w-8 shrink-0 items-center justify-center rounded-full text-ink-soft transition-colors can-hover:hover:bg-hover-soft can-hover:hover:text-ink focus-ring disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
+          className="group hidden size-7 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-soft shadow-xs transition-colors duration-[140ms] ease-out-snappy can-hover:hover:border-sea/45 can-hover:hover:text-sea focus-ring disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
         >
           <ArrowRight className="size-3.5" aria-hidden="true" />
         </button>
@@ -347,17 +347,17 @@ export function StageRail({
   )
 }
 
-const PAD_X = 16
+const PAD_X = 18
 const COMPACT_PAD_X = 10
-const HEAD_H = 34
-const COMPACT_HEAD_H = 30
-const NODE_W = 118
-const COMPACT_NODE_W = 94
-const SLOT = 114
-const COMPACT_SLOT = 100
-const NODE_BELOW = 88
-const COMPACT_NODE_BELOW = 76
-const BOTTOM_PAD = 12
+const HEAD_H = 38
+const COMPACT_HEAD_H = 32
+const NODE_W = 132
+const COMPACT_NODE_W = 100
+const SLOT = 118
+const COMPACT_SLOT = 102
+const NODE_BELOW = 92
+const COMPACT_NODE_BELOW = 78
+const BOTTOM_PAD = 42
 const OVERFLOW_ZONE = 36
 
 export const rowHeight = SLOT
@@ -606,16 +606,16 @@ export function StageCanvas({
           transition: TRACK_TRANSITION,
         }}
       >
-        {/* 选中阶段列的极淡底色（无粗边框，贴合 Codex 无框纸面） */}
+        {/* 选中阶段列的圆角轻描边焦点立柱（借鉴旧 Web 驾驶室，严格守雾感学术令牌） */}
         {computed.columnMeta.map(({ column, center, hasSelected }) => (
           <span
             key={`band-${column.number}`}
             aria-hidden="true"
             className={cn(
-              "pointer-events-none absolute inset-y-2 rounded-xl transition-colors duration-200",
-              hasSelected ? "bg-sea/[0.04]" : "bg-transparent",
+              "pointer-events-none absolute inset-y-3 rounded-2xl border transition-colors duration-200",
+              hasSelected ? "border-sea/20 bg-sea/[0.048]" : "border-transparent bg-transparent",
             )}
-            style={{ left: center - colWidth / 2 + 4, width: colWidth - 8 }}
+            style={{ left: center - colWidth / 2 + 5, width: colWidth - 10 }}
           />
         ))}
 
@@ -687,9 +687,9 @@ export function StageCanvas({
           <span
             key={`col-${column.number}`}
             className={cn(
-              "pointer-events-none absolute top-2.5 -translate-x-1/2 text-center text-[11px] tracking-wide transition-colors",
-              compact ? "w-[88px]" : "w-[116px]",
-              hasSelected ? "font-semibold text-sea" : "text-ink-disabled",
+              "pointer-events-none absolute top-4 -translate-x-1/2 text-center text-[11.5px] tracking-wide transition-colors",
+              compact ? "w-[92px]" : "w-[120px]",
+              hasSelected ? "font-semibold text-sea" : "font-medium text-ink-disabled",
             )}
             style={{ left: center }}
           >
@@ -697,13 +697,13 @@ export function StageCanvas({
           </span>
         ))}
 
-        {/* 雾感学术 3 档克制节点 */}
+        {/* 雾感学术 3 档克制节点（双环微浮层次 + 防点阵干扰文字底衬） */}
         {computed.nodes.map((item) => {
           const point = motion.points.get(item.point.id)
           const pose = point ? nodePose(point, nodeWidth) : { left: item.x - nodeWidth / 2, top: item.y - item.r }
           const radius = point?.r ?? item.r
           const entered = motion.enteredIds.has(item.point.id)
-          const iconClass = item.selected ? "size-[18px]" : compact ? "size-3.5" : "size-4"
+          const iconClass = item.selected ? "size-[19px]" : compact ? "size-3.5" : "size-4"
           const status = item.status
 
           return (
@@ -717,11 +717,11 @@ export function StageCanvas({
               onClick={() => onSelect(item.point.id)}
               className={cn(
                 "group absolute flex flex-col items-center rounded-xl px-1 pb-1 text-center will-change-transform focus-ring motion-reduce:!transition-none",
-                compact ? "w-[94px] gap-1" : "w-[118px] gap-1.5",
+                compact ? "w-[100px] gap-1" : "w-[132px] gap-1.5",
                 !entered && "opacity-0",
                 entered &&
                   item.dim &&
-                  "opacity-[0.38] saturate-50 can-hover:hover:opacity-100 can-hover:hover:saturate-100 focus-visible:opacity-100 focus-visible:saturate-100",
+                  "opacity-[0.5] saturate-[0.72] can-hover:hover:opacity-100 can-hover:hover:saturate-100 focus-visible:opacity-100 focus-visible:saturate-100",
               )}
               style={{
                 left: 0,
@@ -735,18 +735,21 @@ export function StageCanvas({
                   "relative grid shrink-0 place-items-center rounded-full bg-surface transition-transform duration-[140ms] ease-out-snappy can-hover:group-hover:scale-105 group-active:scale-[0.96] motion-reduce:transition-none",
                   item.selected
                     ? cn(
-                        "ring-2 ring-sea/35 ring-offset-2 ring-offset-surface",
+                        "ring-[2.5px] ring-offset-2 ring-offset-surface",
+                        status === "risk"
+                          ? "border-2 border-ember bg-ember-subtle text-ember ring-ember/80 shadow-[0_6px_18px_-4px_rgb(var(--ember-rgb)/0.28)]"
+                          : "ring-sea shadow-[0_6px_18px_-4px_rgb(var(--sea-rgb)/0.28)]",
                         status === "mastered" && "border-2 border-sea bg-sea text-action-foreground",
-                        status === "risk" && "border-2 border-ember bg-ember-subtle text-ember",
-                        status === "familiar" && "border-2 border-ember/75 bg-surface text-ember",
+                        status === "familiar" && "border-2 border-ember/80 bg-surface text-ember",
                         status === "verify" && "border-2 border-sea bg-sea-subtle text-sea",
                         status === "unseen" && "border-2 border-sea bg-sea-subtle text-sea",
                       )
                     : cn(
-                        status === "mastered" && "border-[1.5px] border-sea/45 bg-sea-subtle text-sea",
+                        "shadow-xs",
+                        status === "mastered" && "border-[1.5px] border-sea/50 bg-sea-subtle text-sea",
                         status === "risk" && "border-[1.5px] border-ember bg-ember-subtle text-ember",
-                        status === "familiar" && "border-[1.5px] border-ember/55 bg-surface text-ember/85",
-                        status === "verify" && "border-[1.5px] border-dashed border-sea/60 bg-surface text-sea",
+                        status === "familiar" && "border-[1.5px] border-ember/60 bg-surface text-ember/85",
+                        status === "verify" && "border-[1.5px] border-dashed border-sea/65 bg-surface text-sea",
                         status === "unseen" && "border-[1.5px] border-dashed border-ink-disabled/55 bg-surface text-ink-disabled",
                       ),
                 )}
@@ -763,45 +766,47 @@ export function StageCanvas({
                 ) : null}
               </span>
 
-              <span
-                className={cn(
-                  "line-clamp-2 break-all leading-snug",
-                  compact ? "max-w-[88px] text-[11.5px]" : "max-w-[112px] text-[12.5px]",
-                  item.selected
-                    ? "font-semibold text-ink"
-                    : item.related
-                      ? "font-medium text-ink"
-                      : status === "unseen"
-                        ? "text-ink-soft"
-                        : "text-ink",
-                )}
-              >
-                {nodeName(item.point.name)}
-              </span>
+              <span className="flex max-w-full flex-col items-center gap-0.5 rounded-md bg-surface/85 px-1.5 py-0.5">
+                <span
+                  className={cn(
+                    "line-clamp-2 break-words leading-snug [text-wrap:balance]",
+                    compact ? "max-w-[92px] text-[11.5px]" : "max-w-[122px] text-[12.5px]",
+                    item.selected
+                      ? "font-semibold text-ink"
+                      : item.related
+                        ? "font-medium text-ink"
+                        : status === "unseen"
+                          ? "text-ink-soft"
+                          : "text-ink",
+                  )}
+                >
+                  {nodeName(item.point.name)}
+                </span>
 
-              <span
-                className={cn(
-                  "flex max-w-full shrink-0 items-center justify-center gap-1 whitespace-nowrap tabular-nums",
-                  compact ? "text-[10.5px]" : "text-[11px]",
-                  status === "risk" ? "text-ember" : "text-ink-disabled",
-                )}
-              >
-                {item.hero && (
-                  <span
-                    className={cn(
-                      "rounded-full px-1.5 py-px text-[9.5px] font-semibold leading-tight",
-                      item.selected
-                        ? "bg-sea text-action-foreground"
-                        : "border border-sea/30 bg-sea-subtle text-sea",
-                    )}
-                  >
-                    下一步
+                <span
+                  className={cn(
+                    "flex max-w-full shrink-0 items-center justify-center gap-1 whitespace-nowrap tabular-nums",
+                    compact ? "text-[10.5px]" : "text-[11px]",
+                    status === "risk" ? "text-ember" : "text-ink-disabled",
+                  )}
+                >
+                  {item.hero && (
+                    <span
+                      className={cn(
+                        "rounded-full px-1.5 py-px text-[9.5px] font-semibold leading-tight",
+                        item.selected
+                          ? "bg-sea text-action-foreground"
+                          : "border border-sea/30 bg-sea-subtle text-sea",
+                      )}
+                    >
+                      下一步
+                    </span>
+                  )}
+                  <span>
+                    {status === "unseen"
+                      ? labels.unseen
+                      : `${percent(item.point.mastery)} · ${item.hero ? shortHeroLabels[status] : labels[status]}`}
                   </span>
-                )}
-                <span>
-                  {status === "unseen"
-                    ? labels.unseen
-                    : `${percent(item.point.mastery)} · ${item.hero ? shortHeroLabels[status] : labels[status]}`}
                 </span>
               </span>
             </button>
@@ -812,7 +817,7 @@ export function StageCanvas({
         {motion.overflows.map((item) => (
           <div
             key={`more-${item.stage}`}
-            className={cn("absolute flex justify-center motion-reduce:!transition-none", compact ? "w-[94px]" : "w-[118px]")}
+            className={cn("absolute flex justify-center motion-reduce:!transition-none", compact ? "w-[100px]" : "w-[132px]")}
             style={{ left: 0, top: 0, transform: `translate3d(${item.left}px, ${item.top}px, 0)` }}
           >
             <button
@@ -821,13 +826,20 @@ export function StageCanvas({
               onClick={() => onOpenStage(item.stage)}
               className="group -my-1.5 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full focus-ring md:[@media(pointer:fine)]:min-h-8"
             >
-              <span className="inline-flex h-6 items-center rounded-full border border-line bg-surface px-2.5 text-[11px] font-medium text-ink-soft transition-colors can-hover:group-hover:border-sea/45 can-hover:group-hover:text-sea">
+              <span className="inline-flex h-7 items-center rounded-full border border-line bg-surface/95 px-2.5 text-[11px] font-medium text-ink-soft shadow-xs transition-colors can-hover:group-hover:border-sea/45 can-hover:group-hover:text-sea">
                 +{item.hidden} 个
               </span>
             </button>
           </div>
         ))}
       </div>
+
+      {/* 桌面端左下角悬浮轻图例胶囊（省出底边整行空间） */}
+      {!compact && columns.length > 0 && (
+        <div className="pointer-events-none absolute bottom-3 left-3 z-[2] hidden max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-3.5 gap-y-1 rounded-full border border-line-light bg-surface/95 px-3 py-1.5 text-[11px] text-ink-disabled md:flex">
+          <MapLegendItems />
+        </div>
+      )}
 
       {/* 左右滑出边界微淡提示 */}
       <span
