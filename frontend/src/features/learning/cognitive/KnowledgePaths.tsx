@@ -27,7 +27,7 @@ export type Layout = ReturnType<typeof stageLayout>
 export type StageColumn = Layout["columns"][number]
 
 /** 纤细流线燕尾箭头（复用原 Web GraphArrowMarkers 几何，配色收敛至雾感学术令牌）。 */
-const SLEEK_ARROW_PATH = "M 1.4 1.6 L 10.6 5 L 1.4 8.4 C 3.4 6.3 3.4 3.7 1.4 1.6 Z"
+export const SLEEK_ARROW_PATH = "M 1.4 1.6 L 10.6 5 L 1.4 8.4 C 3.4 6.3 3.4 3.7 1.4 1.6 Z"
 const ARROW_PRIMARY_FORWARD = 7.6
 const ARROW_SECONDARY_FORWARD = 6.5
 
@@ -225,7 +225,7 @@ export function StageRail({
           aria-label="查看前一阶段"
           disabled={!canPrev}
           onClick={() => onStageChange(Math.max(0, activeIndex - 1))}
-          className="group hidden size-7 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-soft shadow-xs transition-colors duration-[140ms] ease-out-snappy can-hover:hover:border-sea/45 can-hover:hover:text-sea focus-ring disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
+          className="group hidden size-7 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-soft transition-colors duration-[140ms] ease-out-snappy can-hover:hover:border-sea/45 can-hover:hover:text-sea focus-ring disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
         >
           <ArrowLeft className="size-3.5" aria-hidden="true" />
         </button>
@@ -338,7 +338,7 @@ export function StageRail({
           aria-label="查看后一阶段"
           disabled={!canNext}
           onClick={() => onStageChange(Math.min(columns.length - 1, activeIndex + 1))}
-          className="group hidden size-7 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-soft shadow-xs transition-colors duration-[140ms] ease-out-snappy can-hover:hover:border-sea/45 can-hover:hover:text-sea focus-ring disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
+          className="group hidden size-7 shrink-0 items-center justify-center rounded-full border border-line bg-surface text-ink-soft transition-colors duration-[140ms] ease-out-snappy can-hover:hover:border-sea/45 can-hover:hover:text-sea focus-ring disabled:pointer-events-none disabled:opacity-30 md:inline-flex"
         >
           <ArrowRight className="size-3.5" aria-hidden="true" />
         </button>
@@ -737,15 +737,14 @@ export function StageCanvas({
                     ? cn(
                         "ring-[2.5px] ring-offset-2 ring-offset-surface",
                         status === "risk"
-                          ? "border-2 border-ember bg-ember-subtle text-ember ring-ember/80 shadow-[0_6px_18px_-4px_rgb(var(--ember-rgb)/0.28)]"
-                          : "ring-sea shadow-[0_6px_18px_-4px_rgb(var(--sea-rgb)/0.28)]",
+                          ? "border-2 border-ember bg-ember-subtle text-ember ring-ember/80"
+                          : "ring-sea",
                         status === "mastered" && "border-2 border-sea bg-sea text-action-foreground",
                         status === "familiar" && "border-2 border-ember/80 bg-surface text-ember",
                         status === "verify" && "border-2 border-sea bg-sea-subtle text-sea",
                         status === "unseen" && "border-2 border-sea bg-sea-subtle text-sea",
                       )
                     : cn(
-                        "shadow-xs",
                         status === "mastered" && "border-[1.5px] border-sea/50 bg-sea-subtle text-sea",
                         status === "risk" && "border-[1.5px] border-ember bg-ember-subtle text-ember",
                         status === "familiar" && "border-[1.5px] border-ember/60 bg-surface text-ember/85",
@@ -826,7 +825,7 @@ export function StageCanvas({
               onClick={() => onOpenStage(item.stage)}
               className="group -my-1.5 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full focus-ring md:[@media(pointer:fine)]:min-h-8"
             >
-              <span className="inline-flex h-7 items-center rounded-full border border-line bg-surface/95 px-2.5 text-[11px] font-medium text-ink-soft shadow-xs transition-colors can-hover:group-hover:border-sea/45 can-hover:group-hover:text-sea">
+              <span className="inline-flex h-7 items-center rounded-full border border-line bg-surface/95 px-2.5 text-[11px] font-medium text-ink-soft transition-colors can-hover:group-hover:border-sea/45 can-hover:group-hover:text-sea">
                 +{item.hidden} 个
               </span>
             </button>

@@ -14,7 +14,7 @@ import { Spinner } from "@/components/ui/spinner"
 import type { TagStats } from "@/types"
 import { NodeDetailPanel } from "./NodeDetailPanel"
 import { RelationStarCanvas } from "./RelationStarCanvas"
-import { classify, domainName, labels, nodeName, percent, type GraphViewMode, type Point, type Status } from "./types"
+import { classify, domainName, domainOfId, labels, nodeName, percent, type GraphViewMode, type Point, type Status } from "./types"
 import { stageLayout } from "./stageLayout"
 import { buildStageWindow, computeVisibleStageCount } from "./mapMotion"
 import {
@@ -48,7 +48,7 @@ function StatusFilter({ value, change }: { value: Filter; change: (value: Filter
       <SelectTrigger className="h-8 w-[108px] text-[12.5px] max-md:min-h-11 max-md:w-auto" aria-label="按掌握状态筛选">
         <SelectValue />
       </SelectTrigger>
-      <SelectContent className="z-[100]">
+      <SelectContent className="z-[60]">
         {Object.entries({ all: "全部状态", ...labels }).map(([id, label]) => (
           <SelectItem className="max-md:min-h-11" key={id} value={id}>
             {label}
@@ -186,6 +186,14 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
 
   const graphView: GraphViewMode = d.graphView ?? "stages"
   const isStar = graphView === "star"
+  const prevGraphViewRef = useRef(graphView)
+  const [animateCanvasSwap, setAnimateCanvasSwap] = useState(false)
+  useEffect(() => {
+    if (prevGraphViewRef.current !== graphView) {
+      prevGraphViewRef.current = graphView
+      setAnimateCanvasSwap(true)
+    }
+  }, [graphView])
   const requested = d.params.get("node") || undefined
   const hero = d.graph.next_nodes?.[0]?.id
   const focusCandidate = requested ?? cursor ?? hero
@@ -235,13 +243,19 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
   }, [d.footprint, mobile, q, filter])
 
   const activePool: Point[] = isStar ? starFiltered.nodes : stagePoints
+  const requestedFallback: Point | undefined = requested
+    ? d.footprint?.nodes.find((n) => n.id === requested) ??
+      d.graph.nodes.find((n) => n.id === requested) ??
+      { id: requested, name: nodeName(requested), mastery: null, visited: false, status: "unseen" }
+    : undefined
   const focusPoint =
     activePool.find((n) => n.id === requested) ??
+    requestedFallback ??
     activePool.find((n) => n.id === cursor) ??
     activePool.find((n) => n.id === hero) ??
     activePool[0]
   const activeId = focusPoint?.id
-  const overlaySelected = requested ? activePool.find((n) => n.id === requested) : undefined
+  const overlaySelected = requested ? activePool.find((n) => n.id === requested) ?? requestedFallback : undefined
 
   const activePointStageIdx = activeId
     ? Math.max(
@@ -268,9 +282,35 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
 
   const openDetail = (id: string) => {
     setCursor(id)
-    const idx = columns.findIndex((c) => c.all.some((n) => n.id === id))
-    if (idx >= 0) setActiveStageIdx(idx)
-    d.change({ node: id })
+    const targetDomain = domainOfId(id, d.domain)
+    const patch: Record<string, string | undefined> = { node: id }
+    if (isStar) {
+      if (!starFiltered.nodes.some((n) => n.id === id)) {
+        if (q || filter !== "all") {
+          setQ("")
+          setFilter("all")
+        }
+        if (!d.footprint?.nodes.some((n) => n.id === id)) {
+          patch.frontier = "1"
+        }
+        if (d.starDomain && targetDomain && targetDomain !== d.starDomain) {
+          patch.domain = undefined
+        }
+      }
+    } else {
+      const idx = columns.findIndex((c) => c.all.some((n) => n.id === id))
+      if (idx >= 0) {
+        setActiveStageIdx(idx)
+      } else {
+        if (q || filter !== "all") {
+          setQ("")
+          setFilter("all")
+        }
+        if (d.onlyVisited) patch.onlyVisited = undefined
+        if (targetDomain && targetDomain !== d.domain) patch.domain = targetDomain
+      }
+    }
+    d.change(patch)
   }
 
   const handleNodeTap = (id: string) => {
@@ -329,7 +369,18 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
   const visited = d.graph.nodes.filter((n) => classify(n) !== "unseen").length
   const total = d.graph.nodes.length
   const starVisitedTotal = (d.footprint?.nodes ?? []).filter((n) => classify(n) !== "unseen").length
-  const pickerColumns = picker === "all" ? columns : columns.filter((c) => c.number === picker)
+  const pickerColumns = useMemo(() => {
+    if (picker !== "all") return columns.filter((c) => c.number === picker)
+    if (!isStar) return columns
+    const byDomain = new Map<string, Point[]>()
+    for (const node of d.footprint?.nodes ?? []) {
+      const dom = node.domain || domainOfId(node.id, d.domain)
+      const list = byDomain.get(dom) ?? []
+      list.push(node)
+      byDomain.set(dom, list)
+    }
+    return [...byDomain.values()].map((all, index) => ({ number: index + 1, all, shown: all }))
+  }, [columns, d.domain, d.footprint, isStar, picker])
   const focusStageNumber =
     !isStar && activeId && columns.some((c) => c.all.some((n) => n.id === activeId))
       ? columns[activePointStageIdx]?.number
@@ -338,15 +389,17 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
   const focusDomain =
     focusPoint && "domain" in focusPoint && typeof focusPoint.domain === "string"
       ? focusPoint.domain
-      : focusPoint?.id.split(":")[0] || d.domain
+      : focusPoint
+        ? domainOfId(focusPoint.id, d.domain)
+        : d.domain
   const hasFilter = Boolean(q.trim() || filter !== "all")
 
   const switchGraphView = (next: string) => {
     const nextView: GraphViewMode = next === "star" ? "star" : "stages"
     d.change({
       view: nextView === "star" ? "star" : undefined,
-      // 切到关系图谱时保持已选节点；若之前未显式选学科，自动开放全学科星图
-      domain: nextView === "star" ? d.params.get("domain") || undefined : d.domain || undefined,
+      // 切到关系图谱默认开放全学科跨学科视图；切回先修图时自动对齐当前选中节点所属学科
+      domain: nextView === "star" ? undefined : focusDomain || d.domain || undefined,
     })
   }
 
@@ -402,19 +455,17 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
       <div className="flex min-h-[44px] shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line-light px-3 py-1.5 md:px-4">
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {mobile ? (
-            !isStar && (
-              <Button
-                type="button"
-                variant="secondary"
-                size="sm"
-                shape="pill"
-                className="min-h-9 shrink-0"
-                onClick={() => setPicker("all")}
-              >
-                <Search className="size-3.5" aria-hidden="true" />
-                查找
-              </Button>
-            )
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              shape="pill"
+              className="min-h-11 shrink-0"
+              onClick={() => setPicker("all")}
+            >
+              <Search className="size-3.5" aria-hidden="true" />
+              查找
+            </Button>
           ) : (
             <>
               <div className="w-[184px] shrink-0 [&>div]:w-full [&_input]:h-8 [&_input]:text-[12.5px]">
@@ -465,6 +516,7 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
 
           <SegmentedTabs
             size="sm"
+            className="max-md:[&_button]:min-h-11"
             value={graphView}
             onChange={switchGraphView}
             tabs={[
@@ -488,7 +540,7 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
             <PopoverContent align="end" className="w-72 space-y-2.5 p-3 text-[12px] leading-relaxed text-ink-soft">
               <p>
                 {isStar
-                  ? "关系图谱展示你已接触知识点之间的真实关联（支持跨学科连线）；节点越大表示连接越密，可拖拽、缩放或打开「显示相邻未学」探索 1 跳边界。"
+                  ? "关系图谱展示你已接触知识点之间的真实关联（支持跨学科连线）；节点越大表示连接越密，可拖拽、缩放或打开「显示相邻未学」探索相邻待学知识点。"
                   : "先修图按知识点之间的前置依赖从左到右分层（不等于教材章节），越靠左越基础，越靠右越进阶。"}
               </p>
               <div className="flex flex-wrap gap-x-3 gap-y-1.5 border-t border-line-light pt-2 text-[11.5px] text-ink-soft">
@@ -523,7 +575,7 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
       {/* 主画布 + 右侧 1px 细线常驻详情栏（切换先修图/关系图谱时右栏纹丝不动） */}
       <div className="flex min-h-0 flex-1">
         <div ref={canvasBoxRef} className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div key={graphView} className="flex min-h-0 flex-1 flex-col animate-page-tab">
+          <div key={graphView} className={cn("flex min-h-0 flex-1 flex-col", animateCanvasSwap && "animate-page-tab")}>
             {isStar ? (
               <RelationStarCanvas
                 nodes={starFiltered.nodes}
@@ -623,7 +675,7 @@ export function KnowledgeMapView({ d, tags }: { d: Diagnosis; tags: TagStats[] }
               domain={
                 "domain" in overlaySelected && typeof overlaySelected.domain === "string"
                   ? overlaySelected.domain
-                  : overlaySelected.id.split(":")[0] || d.domain
+                  : domainOfId(overlaySelected.id, d.domain)
               }
               d={d}
               tags={tags}

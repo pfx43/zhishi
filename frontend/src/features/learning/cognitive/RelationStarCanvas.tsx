@@ -15,7 +15,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
 import { cn } from "@/lib/utils"
-import { StatusDot } from "./KnowledgePaths"
+import { SLEEK_ARROW_PATH, StatusDot } from "./KnowledgePaths"
 import {
   buildStarGraphNodes,
   clamp,
@@ -31,7 +31,13 @@ import { labels, percent, type FootprintEdge, type FootprintNode, type Status } 
 
 const MIN_ZOOM = 0.35
 const MAX_ZOOM = 2.4
-const SLEEK_ARROW_PATH = "M 1.4 1.6 L 10.6 5 L 1.4 8.4 C 3.4 6.3 3.4 3.7 1.4 1.6 Z"
+
+function zoomAtAnchor(cur: StarViewTransform, px: number, py: number, factor: number): StarViewTransform {
+  const nextK = clamp(cur.k * factor, MIN_ZOOM, MAX_ZOOM)
+  const gx = (px - cur.x) / cur.k
+  const gy = (py - cur.y) / cur.k
+  return { x: px - gx * nextK, y: py - gy * nextK, k: nextK }
+}
 
 type DragState =
   | {
@@ -295,7 +301,14 @@ export function RelationStarCanvas({
     }
   }, [nodeSignature, clusterByDomain, compact, startLoop])
 
-  // 非 passive 滚轮缩放（锚定鼠标光标）
+  // 视口真实尺寸就绪或全屏/侧栏尺寸变化时，若用户尚未手动缩放/拖拽则自动居中适配
+  useEffect(() => {
+    if (userAdjustedRef.current || simNodesRef.current.length === 0) return
+    setView(computeFitTransform(simNodesRef.current, size.width, size.height, compact ? 46 : 64))
+  }, [size.width, size.height, compact])
+
+  // 非 passive 滚轮缩放（锚定鼠标光标；依赖 hasSvgCanvas，避免从加载/空态恢复后监听失效）
+  const hasSvgCanvas = nodes.length > 0
   const handleWheel = useCallback((event: WheelEvent) => {
     event.preventDefault()
     userAdjustedRef.current = true
@@ -303,32 +316,23 @@ export function RelationStarCanvas({
     if (!rect) return
     const px = event.clientX - rect.left
     const py = event.clientY - rect.top
-    setView((cur) => {
-      const nextK = clamp(cur.k * Math.exp(-event.deltaY * 0.0011), MIN_ZOOM, MAX_ZOOM)
-      const gx = (px - cur.x) / cur.k
-      const gy = (py - cur.y) / cur.k
-      return { x: px - gx * nextK, y: py - gy * nextK, k: nextK }
-    })
+    setView((cur) => zoomAtAnchor(cur, px, py, Math.exp(-event.deltaY * 0.0011)))
   }, [])
 
   useEffect(() => {
+    if (!hasSvgCanvas) return
     const svg = svgRef.current
     if (!svg) return
     svg.addEventListener("wheel", handleWheel, { passive: false })
     return () => svg.removeEventListener("wheel", handleWheel)
-  }, [handleWheel])
+  }, [handleWheel, hasSvgCanvas])
 
   const zoomBy = useCallback(
     (factor: number) => {
       userAdjustedRef.current = true
       const cx = Math.max(size.width, 1) / 2
       const cy = Math.max(size.height, 1) / 2
-      setView((cur) => {
-        const nextK = clamp(cur.k * factor, MIN_ZOOM, MAX_ZOOM)
-        const gx = (cx - cur.x) / cur.k
-        const gy = (cy - cur.y) / cur.k
-        return { x: cx - gx * nextK, y: cy - gy * nextK, k: nextK }
-      })
+      setView((cur) => zoomAtAnchor(cur, cx, cy, factor))
     },
     [size.height, size.width],
   )
@@ -367,7 +371,6 @@ export function RelationStarCanvas({
     svgRef.current?.setPointerCapture?.(event.pointerId)
     const pt = toGraphPoint(event.clientX, event.clientY)
     const node = simNodesRef.current.find((n) => n.id === nodeId)
-    onSelect(nodeId)
     if (!node) return
     node.fx = node.x
     node.fy = node.y
@@ -431,7 +434,9 @@ export function RelationStarCanvas({
         node.fy = null
       }
       setDraggedId(null)
-      if (drag.moved && !reducedMotionRef.current) {
+      if (!drag.moved) {
+        onSelect(drag.nodeId)
+      } else if (!reducedMotionRef.current) {
         alphaRef.current = Math.max(alphaRef.current, 0.16)
         startLoop()
       }
@@ -842,18 +847,18 @@ export function RelationStarCanvas({
         </g>
       </svg>
 
-      {/* 右上角极简缩放 + 显示设置浮条（无 backdrop-blur，严格守 DESIGN.md 红线） */}
+      {/* 右上角极简缩放 + 显示设置浮条（严格守 DESIGN.md 红线：L3 边框无阴影、移动端 44px 热区） */}
       <div
         role="group"
         aria-label="关系图谱视图控制"
-        className="absolute right-3 top-3 z-[3] flex items-center gap-0.5 rounded-full border border-line bg-surface/95 p-1 shadow-xs"
+        className="absolute right-3 top-3 z-[3] flex items-center gap-0.5 rounded-full border border-line bg-surface/95 p-1"
       >
         <button
           type="button"
           aria-label="放大关系图谱"
           title="放大"
           onClick={() => zoomBy(1.22)}
-          className="inline-flex size-7 items-center justify-center rounded-full text-ink-soft transition-colors duration-[140ms] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-ink focus-ring"
+          className="inline-flex size-7 items-center justify-center rounded-full text-ink-soft transition-colors duration-[140ms] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-ink focus-ring max-md:size-11"
         >
           <Plus className="size-3.5" aria-hidden="true" />
         </button>
@@ -862,7 +867,7 @@ export function RelationStarCanvas({
           aria-label="缩小关系图谱"
           title="缩小"
           onClick={() => zoomBy(1 / 1.22)}
-          className="inline-flex size-7 items-center justify-center rounded-full text-ink-soft transition-colors duration-[140ms] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-ink focus-ring"
+          className="inline-flex size-7 items-center justify-center rounded-full text-ink-soft transition-colors duration-[140ms] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-ink focus-ring max-md:size-11"
         >
           <Minus className="size-3.5" aria-hidden="true" />
         </button>
@@ -871,7 +876,7 @@ export function RelationStarCanvas({
           aria-label="居中重置视图"
           title="居中重置"
           onClick={resetView}
-          className="inline-flex size-7 items-center justify-center rounded-full text-ink-soft transition-colors duration-[140ms] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-ink focus-ring"
+          className="inline-flex size-7 items-center justify-center rounded-full text-ink-soft transition-colors duration-[140ms] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-ink focus-ring max-md:size-11"
         >
           <RotateCcw className="size-3.5" aria-hidden="true" />
         </button>
@@ -882,7 +887,7 @@ export function RelationStarCanvas({
               type="button"
               aria-label="图谱显示设置"
               title="显示设置"
-              className="inline-flex h-7 items-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-ink-soft transition-colors duration-[140ms] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-ink focus-ring"
+              className="inline-flex h-7 items-center justify-center gap-1 rounded-full px-2 text-[11.5px] font-medium text-ink-soft transition-colors duration-[140ms] ease-out-snappy can-hover:hover:bg-hover-soft can-hover:hover:text-ink focus-ring max-md:min-h-11 max-md:min-w-11"
             >
               <SlidersHorizontal className="size-3.5" aria-hidden="true" />
               <span className="hidden sm:inline">显示</span>
@@ -921,13 +926,13 @@ export function RelationStarCanvas({
         </Popover>
       </div>
 
-      {/* 稀疏冷启动提示条（1-2 个孤立已学点时诚实引导打开 1 跳相邻未学） */}
+      {/* 稀疏冷启动提示条（1-2 个孤立已学点时诚实引导打开相邻待学节点） */}
       {isSparseUnconnected && (
         <div className="pointer-events-auto absolute bottom-12 left-1/2 z-[3] -translate-x-1/2">
           <button
             type="button"
             onClick={() => onToggleFrontier(true)}
-            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface/95 px-3 py-1.5 text-[12px] text-ink-soft shadow-xs transition-colors duration-[140ms] ease-out-snappy can-hover:hover:border-sea/45 can-hover:hover:text-sea focus-ring"
+            className="inline-flex min-h-9 items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface/95 px-3 py-1.5 text-[12px] text-ink-soft transition-colors duration-[140ms] ease-out-snappy can-hover:hover:border-sea/45 can-hover:hover:text-sea focus-ring max-md:min-h-11"
           >
             <span>已点亮 {visitedCount} 个节点 · 打开「显示相邻未学」可预览周边知识网</span>
           </button>

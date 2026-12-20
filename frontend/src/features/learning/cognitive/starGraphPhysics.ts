@@ -1,6 +1,7 @@
 import {
   classify,
   domainName,
+  domainOfId,
   nodeName,
   type FootprintEdge,
   type FootprintGraph,
@@ -65,7 +66,7 @@ export function computeDomainAnchors(
 ): Map<string, DomainClusterAnchor> {
   const counts = new Map<string, { label: string; count: number }>()
   for (const node of nodes) {
-    const dom = node.domain || node.id.split(":")[0] || "default"
+    const dom = node.domain || domainOfId(node.id, "default")
     const prev = counts.get(dom)
     counts.set(dom, {
       label: domainName(dom, node.domain_label),
@@ -131,7 +132,7 @@ export function buildStarGraphNodes(
     const radius = visited
       ? Math.round((12 + Math.min(10, Math.sqrt(degree) * 3.8)) * 10) / 10
       : 9.5
-    const domain = point.domain || point.id.split(":")[0] || "default"
+    const domain = point.domain || domainOfId(point.id, "default")
     const anchor = domainAnchors.get(domain) ?? { domain, label: domainName(domain, point.domain_label), x: cx, y: cy, count: 1 }
     const localIdx = domainCounters.get(domain) ?? 0
     domainCounters.set(domain, localIdx + 1)

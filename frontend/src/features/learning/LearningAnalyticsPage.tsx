@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react"
+import { useState, useEffect, useRef } from "react"
 import { Link, useNavigate } from "react-router-dom"
 import {
   BarChart3,
@@ -138,19 +138,27 @@ export function LearningAnalyticsPage() {
 
   const map = !!(d.map && d.summary && d.domain)
   const hasTabs = Boolean(d.summary && d.domain)
+  const prevMapRef = useRef(map)
+  const [animateTabBody, setAnimateTabBody] = useState(false)
+  useEffect(() => {
+    if (prevMapRef.current !== map) {
+      prevMapRef.current = map
+      setAnimateTabBody(true)
+    }
+  }, [map])
 
   return (
     <AppShell noPadding maxWidth={null} mobileSurface={map ? "paper" : "grouped"}>
       <div className="flex h-full min-h-0 flex-col bg-surface max-md:bg-transparent">
-        {/* 统一持久顶栏：概览 ↔ 知识地图切换时绝不卸载或跳位，SegmentedTabs 胶囊顺滑阻尼滑动 */}
-        <header className="flex min-h-[52px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line-light bg-surface px-4 py-1.5 sm:px-6 max-md:px-3">
+        {/* 统一持久顶栏（对齐 DESIGN.md 48px 桌面顶栏与 20px 页标）：概览 ↔ 知识地图切换零跳动 */}
+        <header className="flex min-h-[48px] shrink-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-line-light bg-surface px-4 py-1 sm:px-6 max-md:px-3">
           <div className="flex min-w-0 items-center gap-3 max-md:flex-1 max-md:gap-2">
-            <h1 className="shrink-0 text-[19px] font-semibold tracking-tight text-ink max-md:text-[17px]">
+            <h1 className="shrink-0 text-[20px] font-semibold tracking-tight text-ink max-md:text-[18px]">
               学情
             </h1>
             {hasTabs && (
               <SegmentedTabs
-                className="shrink-0 max-md:[&_button]:min-h-10 max-md:[&_button]:px-2.5"
+                className="shrink-0 max-md:[&_button]:min-h-11 max-md:[&_button]:px-2.5"
                 tabs={[
                   { label: "概览", value: "overview" },
                   { label: "知识地图", value: "map" },
@@ -183,7 +191,10 @@ export function LearningAnalyticsPage() {
         </header>
 
         {map ? (
-          <div key="analytics-map" className="flex min-h-0 flex-1 flex-col animate-page-tab max-md:pb-24">
+          <div
+            key="analytics-map"
+            className={`flex min-h-0 flex-1 flex-col max-md:pb-24${animateTabBody ? " animate-page-tab" : ""}`}
+          >
             {d.mode === "offline" && (
               <div className="border-b border-line-light px-4">
                 <DiagnosisNotice d={d} hasPractice={hasPractice} />
@@ -194,7 +205,7 @@ export function LearningAnalyticsPage() {
         ) : (
           <div
             key="analytics-overview"
-            className="ios-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain animate-page-tab"
+            className={`ios-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain${animateTabBody ? " animate-page-tab" : ""}`}
           >
             <div className="mx-auto w-full max-w-[960px] px-4 pt-4 pb-28 sm:px-6 md:pb-10 lg:px-8">
               {loading ? (
@@ -221,11 +232,21 @@ export function LearningAnalyticsPage() {
                 </div>
               ) : (
                 <>
-                  <p className="pb-2 text-[13px] text-ink-soft">
-                    {d.diagnosed
-                      ? "看清当前掌握状态与前置断点，随时加练复盘"
-                      : "看看这段时间的进步，顺手找出最值得补的知识点"}
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+                    <p className="text-[13px] text-ink-soft">
+                      {d.diagnosed
+                        ? "看清当前掌握状态与前置断点，随时加练复盘"
+                        : "看看这段时间的进步，顺手找出最值得补的知识点"}
+                    </p>
+                    <div className="flex items-center gap-2 sm:hidden">
+                      <Button variant="primary" size="sm" onClick={() => navigate("/practice")}>
+                        去刷题
+                      </Button>
+                      <Button variant="secondary" size="sm" onClick={() => navigate("/library")}>
+                        去资料
+                      </Button>
+                    </div>
+                  </div>
                   <DiagnosisNotice d={d} hasPractice={hasPractice} />
                   <div className="divide-y divide-line-light">
                     {d.diagnosed && (

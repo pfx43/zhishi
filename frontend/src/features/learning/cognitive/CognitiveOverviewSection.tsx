@@ -33,10 +33,10 @@ export function DomainPicker({ d }: { d: Diagnosis }) {
       >
         <SelectValue />
       </SelectTrigger>
-      <SelectContent className="z-[100]">
+      <SelectContent className="z-[60]">
         {allowAll && (
           <SelectItem className="max-md:min-h-11" value="all">
-            {isStar && d.related.length > 1 ? "全部学科（含跨学科）" : "全部学科"}
+            {isStar ? "全部学科（含跨学科）" : "全部学科"}
           </SelectItem>
         )}
         {d.related.map((s) => (

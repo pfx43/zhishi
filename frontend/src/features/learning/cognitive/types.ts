@@ -24,6 +24,7 @@ export const domains: Record<string, string> = {
   cet_english: "大学英语",
 }
 export const domainName = (id: string, label?: string) => label || domains[id] || id.replaceAll("_", " ")
+export const domainOfId = (id: string, fallback = "") => (id.includes(":") ? id.split(":")[0] : fallback)
 export const nodeName = (id: string) => id.replace(/^[^:]+:/, "")
 export const labels = {
   mastered: "真正掌握",

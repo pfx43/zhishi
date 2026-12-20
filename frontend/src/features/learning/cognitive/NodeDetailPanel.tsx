@@ -11,6 +11,7 @@ import type { Diagnosis } from "./useCognitiveDiagnosis"
 import {
   classify,
   domainName,
+  domainOfId,
   evidenceText,
   labels,
   localDetail,
@@ -109,6 +110,10 @@ export function PointActions({
   const count = detail.matched_question_count
   const tag = detail.matched_tags?.[0] || detail.name
   const noQuestions = count === 0 && !task
+  const teachAndQuizPrompt = "请先精讲核心，再出 1～3 道递进摸底题，等我独立作答。"
+  const explainPrompt = "请从前置断点讲起，讲完只提供一道可选自测题。"
+  const primaryPracticeLabel = status === "familiar" ? "去验证" : "去练题"
+  const practiceHref = "/practice?tab=weak&tag=" + encodeURIComponent(tag)
 
   if (compact) {
     return (
@@ -116,11 +121,7 @@ export function PointActions({
         {noQuestions ? (
           <>
             <p className="w-full text-small text-ink-soft">本地题库里暂时没有「{detail.name}」的相关题目。</p>
-            <Button
-              size="sm"
-              shape="pill"
-              onClick={() => ask("请先精讲核心，再出 1～3 道递进摸底题，等我独立作答。")}
-            >
+            <Button size="sm" shape="pill" onClick={() => ask(teachAndQuizPrompt)}>
               让 Tina 讲一遍并出题
             </Button>
             <Button variant="secondary" size="sm" asChild>
@@ -137,18 +138,11 @@ export function PointActions({
           </Button>
         ) : (
           <Button size="sm" shape="pill" asChild>
-            <Link to={"/practice?tab=weak&tag=" + encodeURIComponent(tag)}>
-              {status === "familiar" ? "去验证" : "去练题"}
-            </Link>
+            <Link to={practiceHref}>{primaryPracticeLabel}</Link>
           </Button>
         )}
         {!noQuestions && (
-          <Button
-            size="sm"
-            variant="secondary"
-            shape="pill"
-            onClick={() => ask("请从前置断点讲起，讲完只提供一道可选自测题。")}
-          >
+          <Button size="sm" variant="secondary" shape="pill" onClick={() => ask(explainPrompt)}>
             问 Tina
           </Button>
         )}
@@ -161,12 +155,7 @@ export function PointActions({
       {noQuestions ? (
         <div className="space-y-2">
           <p className="text-small text-ink-soft">本地题库里暂时没有「{detail.name}」的相关题目。</p>
-          <Button
-            size="sm"
-            shape="pill"
-            className="w-full"
-            onClick={() => ask("请先精讲核心，再出 1～3 道递进摸底题，等我独立作答。")}
-          >
+          <Button size="sm" shape="pill" className="w-full" onClick={() => ask(teachAndQuizPrompt)}>
             让 Tina 讲一遍并出题
           </Button>
           <Button variant="secondary" size="sm" shape="pill" className="w-full" asChild>
@@ -185,18 +174,13 @@ export function PointActions({
             </Button>
           ) : (
             <Button size="sm" shape="pill" asChild>
-              <Link to={"/practice?tab=weak&tag=" + encodeURIComponent(tag)}>
-                {status === "familiar" ? "去验证" : "去练题"}
+              <Link to={practiceHref}>
+                {primaryPracticeLabel}
                 {count != null && `（${count}）`}
               </Link>
             </Button>
           )}
-          <Button
-            size="sm"
-            variant="secondary"
-            shape="pill"
-            onClick={() => ask("请从前置断点讲起，讲完只提供一道可选自测题。")}
-          >
+          <Button size="sm" variant="secondary" shape="pill" onClick={() => ask(explainPrompt)}>
             Tina 讲解
           </Button>
         </div>
@@ -237,7 +221,7 @@ export function NodeDetailPanel({
   select: (id: string) => void
   onAsk: () => void
 }) {
-  const effectiveDomain = domain || point.id.split(":")[0] || d.domain
+  const effectiveDomain = domain || domainOfId(point.id, d.domain)
   const { detail, loading, approximate } = usePointDetail(point, effectiveDomain, d, tags)
   const status = classify(detail)
   const task = todayTask(d.tasks ?? [], point)
@@ -253,7 +237,7 @@ export function NodeDetailPanel({
         <div className="space-y-0.5">
           {nodes.map((n) => (
             <button
-              className="flex min-h-10 w-full items-center justify-between gap-2 rounded-sm px-2 -mx-2 text-left transition-colors duration-[140ms] ease-out-snappy can-hover:hover:bg-hover-soft focus-ring"
+              className="flex min-h-11 w-full items-center justify-between gap-2 rounded-sm px-2 -mx-2 text-left transition-colors duration-[140ms] ease-out-snappy can-hover:hover:bg-hover-soft focus-ring"
               key={n.id}
               onClick={() => select(n.id)}
             >

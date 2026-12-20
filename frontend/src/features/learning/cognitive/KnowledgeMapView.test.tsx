@@ -190,9 +190,22 @@ describe("KnowledgeMapView · 无框 L1 知识地图重构", () => {
     expect(dStar.change).toHaveBeenCalledWith({ frontier: "1" })
 
     const crossNode = screen.getByRole("button", { name: "集合运算" })
-    fireEvent.pointerDown(crossNode, { button: 0, pointerId: 1 })
+    // 拖拽节点不应误触发选中/抽屉
+    fireEvent.pointerDown(crossNode, { button: 0, pointerId: 1, clientX: 100, clientY: 100 })
+    const svg = crossNode.closest("svg")!
+    fireEvent.pointerMove(svg, { pointerId: 1, clientX: 160, clientY: 140 })
+    fireEvent.pointerUp(svg, { pointerId: 1, clientX: 160, clientY: 140 })
+    expect(dStar.change).not.toHaveBeenCalledWith({ node: "discrete_math:集合运算" })
+
+    // 轻点不拖拽时才选中节点并联动右侧详情栏
+    fireEvent.pointerDown(crossNode, { button: 0, pointerId: 2, clientX: 100, clientY: 100 })
+    fireEvent.pointerUp(svg, { pointerId: 2, clientX: 100, clientY: 100 })
     expect(dStar.change).toHaveBeenCalledWith({ node: "discrete_math:集合运算" })
     expect(screen.getByRole("complementary", { name: "知识点详情" })).toHaveTextContent("集合运算")
+
+    // 从关系图谱带跨学科节点切回先修图时，自动切到该节点所属学科
+    fireEvent.click(screen.getByRole("tab", { name: "先修图" }))
+    expect(dStar.change).toHaveBeenCalledWith(expect.objectContaining({ view: undefined, domain: "discrete_math" }))
   })
 
   it("关系图谱在 0 已学节点时展示诚实冷启动引导空态", () => {

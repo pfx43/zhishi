@@ -268,8 +268,12 @@ export function useCognitiveDiagnosis() {
     () => buildFallbackFootprintGraph(activeGraph, showFrontier),
     [activeGraph, showFrontier],
   )
-  const footprint: FootprintGraph = footprintResult?.graph ?? footprintFallback
   const footprintLoading = Boolean(map && graphView === "star" && summary && !footprintResult)
+  const footprint: FootprintGraph = footprintResult?.graph
+    ? footprintResult.graph
+    : footprintResult?.fallback
+      ? footprintFallback
+      : { nodes: [], edges: [] }
 
   const items = model.items.filter(
     (i) => (!selected || i.domain === selected.domain) && related.some((d) => d.domain === i.domain),
