@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import re
 import secrets
 import threading
 from datetime import datetime, timezone
@@ -33,6 +34,17 @@ from ..services import zhixu_auth as zhixu_accounts
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+
+# 与云端 AuthManager._is_phone_target 同口径：11 位中国大陆手机号
+_MAINLAND_PHONE_RE = re.compile(r"^1[3-9]\d{9}$")
+
+
+def _cloud_register_email(identifier: str) -> str:
+    """云端注册约定：手机号写成 ``<号码>@phone.local`` 复用账号表；邮箱原样透传。"""
+    identifier = (identifier or "").strip()
+    if _MAINLAND_PHONE_RE.fullmatch(identifier):
+        return f"{identifier}@phone.local"
+    return identifier
 
 # 未登录也必须能访问的 zhixu 接口（登录页/注册页在登录前就要调）
 ZHIXU_PUBLIC_PATHS = (
@@ -581,7 +593,7 @@ async def zhixu_register(body: auth_schemas.ZhixuRegisterIn):
             _require_human_captcha(body, "register", allowed_scenes=("register", "send_code"))
     try:
         data = await client.register(
-            email,
+            _cloud_register_email(email),
             body.password,
             (body.verification_code or "").strip(),
             confirmed_adult=bool(body.confirmed_adult),
@@ -635,9 +647,9 @@ async def zhixu_register_captcha(scene: str = "register"):
 
 @router.post("/zhixu/send-code")
 async def zhixu_send_code(body: auth_schemas.ZhixuSendCodeIn):
-    """发邮箱验证码。
+    """发验证码：邮箱走邮件；11 位手机号由云端按 ``purpose=register`` 发短信。
 
-    云端未开启人机验证时，先校验本地图形码；发码成功后签发绑定该邮箱的
+    云端未开启人机验证时，先校验本地图形码；发码成功后签发绑定该账号的
     一次性 ``register_ticket``，提交注册时凭票放行无需重输第二次图形码。
     """
     client = _zhixu_client()

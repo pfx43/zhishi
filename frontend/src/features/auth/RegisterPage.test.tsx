@@ -62,7 +62,7 @@ async function fillForm(opts: {
   adult?: boolean
 }) {
   const user = userEvent.setup()
-  await user.type(screen.getByPlaceholderText("邮箱"), opts.email ?? "a@b.com")
+  await user.type(screen.getByPlaceholderText("邮箱或手机号"), opts.email ?? "a@b.com")
   await user.type(screen.getByPlaceholderText("验证码"), opts.code ?? "123456")
   await user.type(screen.getByPlaceholderText("密码"), opts.password ?? "secret123")
   await user.type(screen.getByPlaceholderText("确认密码"), opts.confirm ?? "secret123")
@@ -93,9 +93,40 @@ describe("注册页（云端账号）", () => {
     refreshAuthMock.mockResolvedValue("authed")
   })
 
+  it("手机号注册：可发短信验证码，并以手机号提交注册和自动登录", async () => {
+    renderRegister()
+    const user = await fillForm({ email: "13800138000" })
+    await user.click(screen.getByRole("button", { name: "发送验证码" }))
+    await waitFor(() =>
+      expect(sendCodeMock).toHaveBeenCalledWith(expect.objectContaining({ email: "13800138000" })),
+    )
+    expect(await screen.findByText("验证码已发送，请查收短信")).toBeInTheDocument()
+
+    await user.click(screen.getByRole("button", { name: "注册" }))
+    await waitFor(() =>
+      expect(registerMock).toHaveBeenCalledWith(
+        expect.objectContaining({ email: "13800138000", verification_code: "123456" }),
+      ),
+    )
+    await waitFor(() =>
+      expect(zhixuLoginMock).toHaveBeenCalledWith(
+        expect.objectContaining({ username: "13800138000" }),
+      ),
+    )
+  })
+
+  it("纯数字但不是 11 位手机号：提示位数，不发验证码", async () => {
+    const user = userEvent.setup()
+    renderRegister()
+    await user.type(screen.getByPlaceholderText("邮箱或手机号"), "1380013")
+    await user.click(screen.getByRole("button", { name: "发送验证码" }))
+    expect(await screen.findByText("请输入 11 位手机号")).toBeInTheDocument()
+    expect(sendCodeMock).not.toHaveBeenCalled()
+  })
+
   it("邮箱 / 验证码 / 密码 / 确认密码都在，复用双栏品牌插画且品牌统一为竹渐", () => {
     renderRegister()
-    expect(screen.getByPlaceholderText("邮箱")).toBeInTheDocument()
+    expect(screen.getByPlaceholderText("邮箱或手机号")).toBeInTheDocument()
     expect(screen.getByPlaceholderText("验证码")).toBeInTheDocument()
     expect(screen.getByPlaceholderText("密码")).toBeInTheDocument()
     expect(screen.getByPlaceholderText("确认密码")).toBeInTheDocument()
@@ -109,17 +140,17 @@ describe("注册页（云端账号）", () => {
 
   it("移动端输入框 ≥16px 高 48px，邮箱不自动大写", () => {
     renderRegister()
-    const email = screen.getByPlaceholderText("邮箱")
+    const email = screen.getByPlaceholderText("邮箱或手机号")
     expect(email.className).toContain("text-[16px]")
     expect(email.className).toContain("h-12")
     expect(email.getAttribute("autocapitalize")).toBe("none")
-    expect(email.getAttribute("autocomplete")).toBe("email")
+    expect(email.getAttribute("autocomplete")).toBe("username")
   })
 
   it("点「发送验证码」→ 携带图形码调接口 → 获 register_ticket 后免重输图形码即可完成注册", async () => {
     const user = userEvent.setup()
     renderRegister()
-    await user.type(screen.getByPlaceholderText("邮箱"), "a@b.com")
+    await user.type(screen.getByPlaceholderText("邮箱或手机号"), "a@b.com")
     await user.type(await screen.findByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
     await user.click(screen.getByRole("button", { name: "发送验证码" }))
 
@@ -170,7 +201,7 @@ describe("注册页（云端账号）", () => {
   it("发码后修改邮箱会作废 register_ticket 并重新展示本地图形码", async () => {
     const user = userEvent.setup()
     renderRegister()
-    const emailInput = screen.getByPlaceholderText("邮箱")
+    const emailInput = screen.getByPlaceholderText("邮箱或手机号")
     await user.type(emailInput, "a@b.com")
     await user.type(await screen.findByPlaceholderText("请输入图中字符（区分大小写）"), "AbCd")
     await user.click(screen.getByRole("button", { name: "发送验证码" }))
@@ -184,9 +215,9 @@ describe("注册页（云端账号）", () => {
   it("邮箱格式不对时不发验证码", async () => {
     const user = userEvent.setup()
     renderRegister()
-    await user.type(screen.getByPlaceholderText("邮箱"), "nope")
+    await user.type(screen.getByPlaceholderText("邮箱或手机号"), "nope")
     await user.click(screen.getByRole("button", { name: "发送验证码" }))
-    expect(await screen.findByText("请输入完整的邮箱地址")).toBeInTheDocument()
+    expect(await screen.findByText("请输入完整的邮箱地址或 11 位手机号")).toBeInTheDocument()
     expect(sendCodeMock).not.toHaveBeenCalled()
   })
 
