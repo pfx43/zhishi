@@ -21,7 +21,13 @@ import {
   makeKaoyanCaptchaSvg,
   makeKaoyanPdfBuffer,
   registerKaoyanPointsRoutes,
+  shiftISO,
 } from "./mock-scenarios/kaoyan-math1.mjs"
+import {
+  getKaoyanCoverPng,
+  getKaoyanPages,
+  registerKaoyanExtraRoutes,
+} from "./mock-scenarios/kaoyan-pages-data.mjs"
 
 const port = Number(process.env.PORT || 17788)
 const scenario = process.env.MOCK_SCENARIO || "default"
@@ -222,7 +228,13 @@ const pluginSkills = () => [
   ...(state.englishWordbookEnabled ? englishWordbookSkills : []),
   ...(state.pluginEnabled ? [{ plugin_id: pluginId, plugin_name: pluginName, name: "关系辨析", description: "用一个小例子复习关系的定义。", icon: "book" }] : []),
 ]
-const pluginStatus = () => ({ builtin: [{
+const pluginStatus = () => ({
+  mcp: { configured: true, connected: true, servers: [{ server_id: "math-tools", tools: ["sympy_eval", "latex_check"] }] },
+  hooks: { "question.presented": ["english_wordbook"], "document.parsed": ["tcn"] },
+  errors: [],
+  plugins_dir: "storage/plugins",
+  api_version: "1.2",
+  builtin: [{
   plugin_id: "tcn", name: "可信认知网络", version: "0.3.1", tier: "core", preinstalled: true,
   hide_from_market: true, nav_hidden: true, official: true, source: "builtin", author: "竹生万序",
   enabled: state.tcnEnabled, state: state.tcnEnabled ? "ready" : "disabled", trust: "official",
@@ -234,7 +246,7 @@ const pluginStatus = () => ({ builtin: [{
   enabled: state.englishWordbookEnabled, state: state.englishWordbookEnabled ? "ready" : "disabled", trust: "official",
   routes: state.englishWordbookEnabled ? ["/words", "/stats"] : [],
   tools: [], features: ["单词讲解", "背单词"], prompt: true,
-}], external: [{
+}], external: isKaoyan ? [] : [{
   plugin_id: pluginId, name: pluginName, description: "练习离散数学中的关系与映射。", version: "1.0.0",
   source: "external", author: "竹生万序", enabled: state.pluginEnabled, official: true, trust: "verified",
   state: state.pluginEnabled ? "ready" : "disabled", routes: state.pluginEnabled ? ["/exercise"] : [],
@@ -450,7 +462,7 @@ post("/planning/reminders/{id}/ack", ({ body }) => {
   if (body.action === "dismissed") state.reminderDismissed = true
   return ok
 })
-get("/chat/sessions", () => ({ sessions: [...state.chats.values()].map(({ id, title }) => ({ id, title, updated_at: now })) }))
+get("/chat/sessions", () => ({ sessions: [...state.chats.values()].map(({ id, title, updated_at }) => ({ id, title, updated_at: updated_at ?? now })) }))
 get("/chat/history", ({ query }) => ({ messages: state.chats.get(query.get("session_id"))?.messages ?? [] }))
 api("DELETE", "/chat/sessions/{id}", ({ params }) => ({ deleted: state.chats.delete(params.id) }))
 post("/chat/sessions/{id}/quiz-context", ok)
@@ -499,9 +511,9 @@ post("/companion/chat", chat)
 post("/tutor/sessions", ({ body }) => ({ ...body, id: nextId("tutor"), messages: [] }))
 get("/tutor/sessions/{id}", ({ params }) => ({ id: params.id, messages: [] }))
 post("/tutor/sessions/{id}/messages", chat)
-get("/companion/sessions/{id}", { messages: [] })
+if (!isKaoyan) get("/companion/sessions/{id}", { messages: [] })
 get("/kb/collections", () => ({ collections: [{ id: "collection-1", name: "我的资料", is_default: true, document_count: state.documents.length }] }))
-get("/kb/groups", { groups: [], total: 0 })
+if (!isKaoyan) get("/kb/groups", { groups: [], total: 0 })
 get("/kb/config", { configured: true })
 get("/kb/documents", ({ query }) => {
   const page = Number(query.get("page") || 1)
@@ -574,22 +586,102 @@ const learningPath = ({ params }) => ({ document_id: params.id, status: "generat
 ] })
 get("/kb/documents/{id}/learning-path", learningPath)
 post("/kb/documents/{id}/learning-path", learningPath)
-get("/kb/documents/{id}/content", ({ params }) => ({
-  file_name: state.documents.find(({ id }) => params.id === id)?.name,
-  content: isKaoyan
-    ? "# 考研数学一 · 高数核心讲义\n\n## 洛必达法则三个必查前提\n\n1. 必须是 $0/0$ 或 $\\infty/\\infty$ 型不定式。\n2. 去心邻域内分子分母均可导且 $g'(x) \\neq 0$。\n3. $\\lim f'(x)/g'(x)$ 存在或为 $\\infty$（充分非必要）。\n\n> 经典陷阱：$\\lim_{x\\to\\infty} (x+\\sin x)/x = 1$，但直接求导会出现 $1+\\cos x$ 震荡无极限。\n\n## 泰勒公式余项选择口诀\n\n求极限看局部用佩亚诺余项；证不等式看区间全局用拉格朗日余项。"
-    : "# 集合与关系\n\n从自反、对称、传递三个条件开始。", total: 1, segments: [],
-}))
-get("/kb/documents/{id}/pages", { total: 1, pages: [{ page_number: 1, content: isKaoyan ? "洛必达法则与泰勒展开核心讲义" : "集合与关系" }] })
+get("/kb/documents/{id}/content", ({ params }) => {
+  const doc = state.documents.find(({ id }) => params.id === id)
+  if (isKaoyan) {
+    const pages = getKaoyanPages(params.id)
+    return {
+      doc_id: params.id,
+      file_name: doc?.name ?? docName,
+      file_type: "pdf",
+      preview_mode: "markdown",
+      has_raw_file: false,
+      is_scanned_pdf: true,
+      pdf_page_count: pages.length,
+      content: pages.map((p) => p.content).join("\n\n---\n\n"),
+      total: pages.length,
+      segments: [],
+    }
+  }
+  return {
+    file_name: doc?.name,
+    content: "# 集合与关系\n\n从自反、对称、传递三个条件开始。", total: 1, segments: [],
+  }
+})
+get("/kb/documents/{id}/pages", ({ params }) => {
+  if (isKaoyan) {
+    const doc = state.documents.find(({ id }) => params.id === id)
+    const pages = getKaoyanPages(params.id)
+    return {
+      document_id: params.id,
+      document_name: doc?.name ?? docName,
+      total_pages: pages.length,
+      has_page_markers: true,
+      preview_mode: "markdown",
+      file_type: "pdf",
+      has_raw_file: false,
+      pages: pages.map((p) => ({
+        ...p,
+        char_start: 0,
+        char_end: p.content.length,
+        content_length: p.content.length,
+        has_builtin_questions: p.question_count > 0,
+      })),
+    }
+  }
+  return { total: 1, pages: [{ page_number: 1, content: "集合与关系" }] }
+})
+get("/kb/documents/{id}/pages/{num}", ({ params }) => {
+  if (isKaoyan) {
+    const pages = getKaoyanPages(params.id)
+    const found = pages.find((p) => p.page_number === Number(params.num)) ?? pages[0]
+    return {
+      ...found,
+      char_start: 0,
+      char_end: found.content.length,
+      content_length: found.content.length,
+      has_builtin_questions: found.question_count > 0,
+    }
+  }
+  return { page_number: Number(params.num), title: "集合与关系", content: "从自反、对称、传递三个条件开始。", preview: "集合与关系", char_start: 0, char_end: 20, content_length: 20, has_builtin_questions: false, is_key_page: false }
+})
 get("/kb/documents/{id}/file", () => response(200, readingPdf(), { "Content-Type": "application/pdf" }))
-get("/kb/documents/{id}/thumbnail", () => response(200, emptyBytes, { "Content-Type": "image/png" }))
+get("/kb/documents/{id}/thumbnail", ({ params }) => {
+  if (isKaoyan) {
+    const png = getKaoyanCoverPng(params.id)
+    if (png) return response(200, png, { "Content-Type": "image/png" })
+  }
+  return response(200, emptyBytes, { "Content-Type": "image/png" })
+})
 get("/kb/documents/{id}/images/{name}", () => response(200, emptyBytes, { "Content-Type": "image/png" }))
-get("/storage/items", { items: [] })
-get("/uploads/stats", { count: 0, bytes: 0 })
-get("/questions/jobs", { jobs: [] })
-get("/questions", { questions, total: questions.length })
-get("/exam-papers", { papers: [], total: 0 })
-get("/study-plans", { plans: [] })
+if (!isKaoyan) {
+  get("/storage/items", { items: [] })
+  get("/uploads/stats", { count: 0, bytes: 0 })
+  get("/questions/jobs", { jobs: [] })
+  get("/exam-papers", { papers: [], total: 0 })
+  get("/study-plans", { plans: [] })
+}
+get("/questions", ({ query }) => {
+  const docFilter = query.get("document_id")
+  const filtered = docFilter ? questions.filter((q) => q.document_id === docFilter) : questions
+  const answered = filtered.filter((_, idx) => idx < 4).length
+  return {
+    questions: filtered.map((q) => isKaoyan ? {
+      ...q,
+      answer: q.correct_answer,
+      difficulty: q.difficulty ?? 2,
+      user_answer_status: q.id === "km-q-1" || q.id === "km-q-2" ? "wrong" : q.id === "km-q-3" ? "unknown" : q.id === "km-q-4" ? "correct" : null,
+      attempt_count: ["km-q-1", "km-q-2"].includes(q.id) ? 2 : ["km-q-3", "km-q-4"].includes(q.id) ? 1 : 0,
+    } : q),
+    total: filtered.length,
+    document_id: docFilter,
+    answered_count: isKaoyan ? answered : 0,
+    correct_count: isKaoyan ? 1 : 0,
+    wrong_count: isKaoyan ? 2 : 0,
+    unknown_count: isKaoyan ? 1 : 0,
+    best_streak: isKaoyan ? 4 : 0,
+  }
+})
 
 const quizOut = ({ answers, ...session }) => ({ ...session, answered_count: answers.size })
 const quizSummary = (quiz) => {
@@ -683,9 +775,9 @@ post("/quiz/sessions/{id}/complete", quizRoute((quiz) => {
   }
   return quizOut(quiz)
 }))
-get("/quiz/questions/{id}/notes", { notes: [] })
+if (!isKaoyan) get("/quiz/questions/{id}/notes", { notes: [] })
 get("/analytics/stats", () => isKaoyan ? {
-  documents: { total: 2, indexed: 2, processing: 0, failed: 0, study_zone: 2, with_questions: 1 },
+  documents: { total: state.documents.length, indexed: state.documents.length, processing: 0, failed: 0, study_zone: state.documents.length, with_questions: state.documents.length },
   questions: { total: questions.length, answered: state.lhopitalMastered ? 6 : 4, correct: state.lhopitalMastered ? 4 : 1, wrong: 2, unknown: 1, partial: 0, accuracy_rate: state.lhopitalMastered ? 0.67 : 0.25 },
   document_progress: [{ document_id: docId, document_name: docName, question_total: questions.length,
     answered_count: state.lhopitalMastered ? 6 : 4, correct_count: state.lhopitalMastered ? 4 : 1, wrong_count: 2, unknown_count: 1, accuracy_rate: state.lhopitalMastered ? 0.67 : 0.25 }],
@@ -707,15 +799,17 @@ get("/analytics/tag-stats", () => isKaoyan ? {
 get("/analytics/activity", () => isKaoyan ? { today_active_seconds: 1380, total_active_seconds: 28400, today_quiz_seconds: 420, total_quiz_seconds: 9600, due_review_count: state.lhopitalMastered ? 1 : 2, unorganized_doc_count: 0 } : { today_active_seconds: 660, total_active_seconds: 4200, today_quiz_seconds: 120, total_quiz_seconds: 880, due_review_count: 3, unorganized_doc_count: 0 })
 post("/analytics/activity", ok)
 get("/analytics/streak", () => isKaoyan ? { active_days: 14, current_streak: 14, best_streak: 14, heatmap: Array.from({ length: 14 }, (_, index) => ({ date: date(-index), seconds: 1800 + (index % 4) * 480 })) } : { active_days: 4, current_streak: 2, best_streak: 2, heatmap: Array.from({ length: 4 }, (_, index) => ({ date: date(-index), seconds: 660 - index * 120 })) })
-get("/achievements", { achievements: [], newly_unlocked: [] })
-get("/reports", { reports: [], total: 0 })
-get("/reports/latest", () => null)
-get("/dashboard/suggestions", { suggestions: [] })
+if (!isKaoyan) {
+  get("/achievements", { achievements: [], newly_unlocked: [] })
+  get("/reports", { reports: [], total: 0 })
+  get("/reports/latest", () => null)
+  get("/dashboard/suggestions", { suggestions: [] })
+}
 const notes = () => [...state.notes.values()]
 const noteList = (rows) => ({ notes: rows, total: rows.length })
 get("/notes/folders", () => ({ folders: [...state.noteFolders].map((name) => ({ name, count: notes().filter((note) => note.folder === name).length })) }))
 post("/notes/folders", ({ body }) => { state.noteFolders.add(body.name); return { name: body.name } })
-get("/notes", ({ query }) => noteList(notes().filter((note) => ["document_id", "note_type", "folder"]
+get("/notes", ({ query }) => noteList(notes().map((n) => isKaoyan && n.document_id ? { ...n, document_name: state.documents.find((d) => d.id === n.document_id)?.name ?? null } : n).filter((note) => ["document_id", "note_type", "folder"]
   .every((key) => !query.has(key) || query.get(key) === note[key])).slice(0, Number(query.get("limit") || 100))))
 function saveNote(body, noteType) {
   const note = { ...body, note_type: noteType, id: nextId("note"), created_at: now, updated_at: now }
@@ -906,7 +1000,9 @@ api("PUT", "/system/plugins/tcn", ({ body }) => {
   return pluginStatus()
 })
 api("DELETE", "/system/plugins/tcn", () => fail(400, "核心能力不可卸载，可在设置中暂停"))
-get("/system/plugins/market", { configured: true, plugins: [] })
+if (!isKaoyan) get("/system/plugins/market", { configured: true, plugins: [] })
+if (isKaoyan) registerKaoyanExtraRoutes({ get, post, getState: () => state, now, today, shiftISO, fail, questions })
+
 get("/system/plugins", pluginStatus)
 get(`/system/plugins/${pluginId}/logs`, { plugin_id: pluginId, lines: [] })
 api("PUT", `/system/plugins/${englishWordbookId}`, ({ body }) => { state.englishWordbookEnabled = Boolean(body.enabled); return pluginStatus() })

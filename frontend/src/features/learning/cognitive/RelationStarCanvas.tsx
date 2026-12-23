@@ -8,7 +8,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react"
-import { Minus, Plus, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-react"
+import { Minus, Plus, RefreshCw, RotateCcw, SlidersHorizontal, Sparkles } from "lucide-react"
 import { Link } from "react-router-dom"
 import { Button } from "@/components/ui/button"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
@@ -31,6 +31,18 @@ import { labels, percent, type FootprintEdge, type FootprintNode, type Status } 
 
 const MIN_ZOOM = 0.35
 const MAX_ZOOM = 2.4
+
+type SpacingPreset = "compact" | "normal" | "spacious"
+const SPACING_VALUE: Record<SpacingPreset, number> = {
+  compact: 0.82,
+  normal: 1,
+  spacious: 1.28,
+}
+const SPACING_LABELS: Array<{ id: SpacingPreset; label: string }> = [
+  { id: "compact", label: "紧凑" },
+  { id: "normal", label: "标准" },
+  { id: "spacious", label: "舒展" },
+]
 
 function zoomAtAnchor(cur: StarViewTransform, px: number, py: number, factor: number): StarViewTransform {
   const nextK = clamp(cur.k * factor, MIN_ZOOM, MAX_ZOOM)
@@ -71,6 +83,75 @@ const EDGE_ORDER: Record<StarEdgeKind, number> = {
   weak: 6,
 }
 
+function statusFillClass(status: Status): string {
+  switch (status) {
+    case "mastered":
+      return "fill-sea"
+    case "risk":
+      return "fill-ember"
+    case "familiar":
+      return "fill-warning"
+    case "verify":
+      return "fill-info"
+    case "unseen":
+      return "fill-surface-subtle"
+  }
+}
+
+function statusHaloFillClass(status: Status): string {
+  switch (status) {
+    case "mastered":
+      return "fill-sea/15"
+    case "risk":
+      return "fill-ember/15"
+    case "familiar":
+      return "fill-warning/15"
+    case "verify":
+      return "fill-info/15"
+    case "unseen":
+      return "fill-sea/10"
+  }
+}
+
+function statusRingStrokeClass(status: Status): string {
+  switch (status) {
+    case "mastered":
+      return "stroke-sea"
+    case "risk":
+      return "stroke-ember"
+    case "familiar":
+      return "stroke-warning"
+    case "verify":
+      return "stroke-info"
+    case "unseen":
+      return "stroke-sea"
+  }
+}
+
+function statusTextAccentClass(status: Status): string {
+  switch (status) {
+    case "mastered":
+      return "fill-sea"
+    case "risk":
+      return "fill-ember"
+    case "familiar":
+      return "fill-warning"
+    case "verify":
+      return "fill-info"
+    case "unseen":
+      return "fill-ink-disabled"
+  }
+}
+
+/** 估算中英文混排视觉宽度（px），用于焦点标签胶囊宽度自适应。 */
+function estimateTextWidth(text: string, fontSize: number): number {
+  let units = 0
+  for (const ch of text) {
+    units += /[\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]/.test(ch) ? 1 : 0.56
+  }
+  return units * fontSize
+}
+
 export interface RelationStarCanvasProps {
   nodes: FootprintNode[]
   edges: FootprintEdge[]
@@ -89,51 +170,11 @@ export interface RelationStarCanvasProps {
   onClearFilter: () => void
 }
 
-function NodeGlyph({ status, selected, size }: { status: Status; selected: boolean; size: number }) {
-  const half = size / 2
-  if (status === "mastered") {
-    return (
-      <g
-        transform={`translate(${-half} ${-half}) scale(${size / 14})`}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={2.4}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        className={selected ? "text-action-foreground" : "text-sea"}
-        pointerEvents="none"
-      >
-        <path d="M2.6 7.4 5.7 10.4 11.4 3.6" />
-      </g>
-    )
-  }
-  if (status === "risk" || status === "familiar") {
-    return (
-      <g
-        transform={`translate(${-half} ${-half}) scale(${size / 16})`}
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={2.1}
-        strokeLinecap="round"
-        className={status === "risk" ? "text-ember" : "text-ember/85"}
-        pointerEvents="none"
-      >
-        <path d="M8 3.6v5.2" />
-        <circle cx="8" cy="12" r="1.2" fill="currentColor" stroke="none" />
-      </g>
-    )
-  }
-  if (status === "verify") {
-    return <circle r={2.3} className="fill-sea" pointerEvents="none" />
-  }
-  return null
-}
-
 /**
- * Obsidian 式雾感学术关系图谱（星图画布）：
- * - 力导向拖拽、平移、光标锚点缩放；
- * - 悬停/选中 1 跳径向聚光高亮、节点按连接度分级、跨学科点划线区分；
- * - 缩放语义标签防重叠 + 右上角极简控制条（缩放/重置/显示设置）+ 冷启动诚实引导。
+ * Obsidian Minimal Light × 雾感学术关系图谱（星图画布）：
+ * - 纯实心哑光微星点（按度数平滑分级 + Bostock 分离描边），彻底告别大空心圆与内置图标；
+ * - 两级聚光层级：静置选中时全图保持 80% 通透可读，悬停/拖拽时启用 1-hop 深度聚光；
+ * - 左右横向多学科轻底晕聚类 + 弹性力导向拖拽 + 节点间距调节与一键重新排布。
  */
 export function RelationStarCanvas({
   nodes,
@@ -141,7 +182,7 @@ export function RelationStarCanvas({
   loading = false,
   hasFilter = false,
   selectedId,
-  heroId,
+  heroId: _heroId,
   compact,
   isCrossDomainScope,
   showFrontier,
@@ -170,13 +211,18 @@ export function RelationStarCanvas({
   const [panning, setPanning] = useState(false)
   const [clusterByDomain, setClusterByDomain] = useState(true)
   const [showAllLabels, setShowAllLabels] = useState(false)
+  const [spacingPreset, setSpacingPreset] = useState<SpacingPreset>("normal")
+  const [relayoutSeq, setRelayoutSeq] = useState(0)
 
+  const spacing = SPACING_VALUE[spacingPreset]
   const edgesRef = useRef(edges)
   edgesRef.current = edges
   const sizeRef = useRef(size)
   sizeRef.current = size
   const clusterRef = useRef(clusterByDomain)
   clusterRef.current = clusterByDomain
+  const spacingRef = useRef(spacing)
+  spacingRef.current = spacing
 
   const nodeSignature = useMemo(
     () =>
@@ -221,7 +267,7 @@ export function RelationStarCanvas({
     if (reducedMotionRef.current || rafRef.current) return
     const tick = () => {
       const currentNodes = simNodesRef.current
-      if (currentNodes.length === 0 || alphaRef.current < 0.012) {
+      if (currentNodes.length === 0 || alphaRef.current < 0.01) {
         rafRef.current = 0
         return
       }
@@ -230,10 +276,11 @@ export function RelationStarCanvas({
         height: sizeRef.current.height,
         clusterByDomain: clusterRef.current,
         alpha: alphaRef.current,
-        velocityDecay: dragRef.current?.type === "node" ? 0.52 : 0.62,
+        velocityDecay: dragRef.current?.type === "node" ? 0.66 : 0.72,
+        spacing: spacingRef.current,
       })
       if (dragRef.current?.type !== "node") {
-        alphaRef.current *= 0.94
+        alphaRef.current *= 0.955
       }
       setRenderNodes(currentNodes.map((n) => ({ ...n })))
       rafRef.current = window.requestAnimationFrame(tick)
@@ -241,7 +288,7 @@ export function RelationStarCanvas({
     rafRef.current = window.requestAnimationFrame(tick)
   }, [])
 
-  // 节点/边/聚类模式变更时：重建确定性初始态，先预收敛大部分能量避免乱飞，再柔和落位
+  // 节点/边/聚类/间距/重排变更时：重建确定性初始态并先预收敛，再柔和落位
   useEffect(() => {
     if (rafRef.current) {
       window.cancelAnimationFrame(rafRef.current)
@@ -255,14 +302,14 @@ export function RelationStarCanvas({
 
     const w = Math.max(sizeRef.current.width, 320)
     const h = Math.max(sizeRef.current.height, 280)
-    const prevById = new Map(simNodesRef.current.map((n) => [n.id, n]))
+    const prevById = relayoutSeq === 0 ? new Map(simNodesRef.current.map((n) => [n.id, n])) : new Map<string, StarSimNode>()
     const nextNodes = buildStarGraphNodes(nodes, edges, {
       width: w,
       height: h,
       clusterByDomain,
+      spacing,
     })
 
-    // 尽量继承已有节点位置（如开关相邻未学或筛选时减少跳变）
     let inheritedCount = 0
     for (const node of nextNodes) {
       const prev = prevById.get(node.id)
@@ -273,23 +320,25 @@ export function RelationStarCanvas({
       }
     }
 
-    const preTicks = reducedMotionRef.current ? 140 : inheritedCount > 0 ? 36 : 95
+    const preTicks = reducedMotionRef.current ? 150 : inheritedCount > 0 ? 52 : 115
     convergeStarSimulation(nextNodes, edges, {
       width: w,
       height: h,
       clusterByDomain,
       ticks: preTicks,
+      spacing,
     })
     simNodesRef.current = nextNodes
     setRenderNodes(nextNodes.map((n) => ({ ...n })))
 
-    if (!userAdjustedRef.current || inheritedCount === 0) {
+    if (!userAdjustedRef.current || inheritedCount === 0 || relayoutSeq > 0) {
       userAdjustedRef.current = false
-      setView(computeFitTransform(nextNodes, w, h, compact ? 46 : 64))
+      const fit = computeFitTransform(nextNodes, w, h, compact ? 54 : 58)
+      setView({ ...fit, y: fit.y + (compact ? 30 : 6) })
     }
 
     if (!reducedMotionRef.current) {
-      alphaRef.current = 0.24
+      alphaRef.current = 0.22
       startLoop()
     }
 
@@ -299,12 +348,13 @@ export function RelationStarCanvas({
         rafRef.current = 0
       }
     }
-  }, [nodeSignature, clusterByDomain, compact, startLoop])
+  }, [nodeSignature, clusterByDomain, spacing, relayoutSeq, compact, startLoop])
 
   // 视口真实尺寸就绪或全屏/侧栏尺寸变化时，若用户尚未手动缩放/拖拽则自动居中适配
   useEffect(() => {
     if (userAdjustedRef.current || simNodesRef.current.length === 0) return
-    setView(computeFitTransform(simNodesRef.current, size.width, size.height, compact ? 46 : 64))
+    const fit = computeFitTransform(simNodesRef.current, size.width, size.height, compact ? 54 : 58)
+    setView({ ...fit, y: fit.y + (compact ? 30 : 6) })
   }, [size.width, size.height, compact])
 
   // 非 passive 滚轮缩放（锚定鼠标光标；依赖 hasSvgCanvas，避免从加载/空态恢复后监听失效）
@@ -339,7 +389,8 @@ export function RelationStarCanvas({
 
   const resetView = useCallback(() => {
     userAdjustedRef.current = false
-    setView(computeFitTransform(simNodesRef.current, size.width, size.height, compact ? 46 : 64))
+    const fit = computeFitTransform(simNodesRef.current, size.width, size.height, compact ? 54 : 58)
+    setView({ ...fit, y: fit.y + (compact ? 30 : 6) })
   }, [compact, size.height, size.width])
 
   const toGraphPoint = (clientX: number, clientY: number) => {
@@ -409,7 +460,7 @@ export function RelationStarCanvas({
     }
     if (!drag.moved) {
       drag.moved = true
-      alphaRef.current = Math.max(alphaRef.current, 0.22)
+      alphaRef.current = Math.max(alphaRef.current, 0.34)
       startLoop()
     }
     node.fx = pt.x - drag.grabDx
@@ -437,7 +488,7 @@ export function RelationStarCanvas({
       if (!drag.moved) {
         onSelect(drag.nodeId)
       } else if (!reducedMotionRef.current) {
-        alphaRef.current = Math.max(alphaRef.current, 0.16)
+        alphaRef.current = Math.max(alphaRef.current, 0.24)
         startLoop()
       }
     } else {
@@ -454,7 +505,9 @@ export function RelationStarCanvas({
   }
 
   const nodeById = useMemo(() => new Map(renderNodes.map((n) => [n.id, n])), [renderNodes])
-  const focusId = draggedId ?? hoveredId ?? selectedId ?? null
+  // 两级聚光：activeSpotId（悬停/拖拽）启用强聚光；静置 selectedId 仅突出 1-hop，全图仍保持清晰通透
+  const activeSpotId = draggedId ?? hoveredId ?? null
+  const focusId = activeSpotId ?? selectedId ?? null
 
   const relatedIds = useMemo(() => {
     const set = new Set<string>()
@@ -477,28 +530,49 @@ export function RelationStarCanvas({
     [renderNodes, edges, view.k, selectedId, hoveredId, showAllLabels],
   )
 
-  // 计算各学科实际质心，用于在多学科轻聚类开启时绘制克制水印标签
+  // 计算各学科柔和聚类椭圆底晕与胶囊标题位置（多学科轻聚类开启时渲染）
   const domainClusters = useMemo(() => {
     if (!clusterByDomain) return []
-    const groups = new Map<string, { label: string; sumX: number; minY: number; count: number }>()
+    const groups = new Map<
+      string,
+      { label: string; minX: number; maxX: number; minY: number; maxY: number; count: number }
+    >()
     for (const n of renderNodes) {
       const prev = groups.get(n.domain)
       if (!prev) {
-        groups.set(n.domain, { label: n.domainLabel, sumX: n.x, minY: n.y - n.radius, count: 1 })
+        groups.set(n.domain, {
+          label: n.domainLabel,
+          minX: n.x - n.radius,
+          maxX: n.x + n.radius,
+          minY: n.y - n.radius,
+          maxY: n.y + n.radius,
+          count: 1,
+        })
       } else {
-        prev.sumX += n.x
+        prev.minX = Math.min(prev.minX, n.x - n.radius)
+        prev.maxX = Math.max(prev.maxX, n.x + n.radius)
         prev.minY = Math.min(prev.minY, n.y - n.radius)
+        prev.maxY = Math.max(prev.maxY, n.y + n.radius)
         prev.count += 1
       }
     }
     if (groups.size <= 1) return []
-    return [...groups.entries()].map(([domain, g]) => ({
-      domain,
-      label: g.label,
-      x: g.sumX / g.count,
-      y: g.minY - 24,
-      count: g.count,
-    }))
+    return [...groups.entries()].map(([domain, g], index) => {
+      const cx = (g.minX + g.maxX) / 2
+      const cy = (g.minY + g.maxY) / 2
+      const rx = Math.max(76, (g.maxX - g.minX) / 2 + 54)
+      const ry = Math.max(66, (g.maxY - g.minY) / 2 + 44)
+      return {
+        domain,
+        index,
+        label: `${g.label} · ${g.count}`,
+        cx,
+        cy,
+        rx,
+        ry,
+        pillY: cy - ry - 4,
+      }
+    })
   }, [clusterByDomain, renderNodes])
 
   const orderedEdges = useMemo(() => {
@@ -513,15 +587,31 @@ export function RelationStarCanvas({
             kind = edge.kind === "cross" ? "cross_active" : source.status === "mastered" ? "in" : "weak"
           } else if (edge.source === focusId) {
             kind = edge.kind === "cross" ? "cross_active" : "out"
-          } else {
+          } else if (activeSpotId) {
             kind = "dim"
+          } else {
+            // 静置选中态：非邻边保持安静清晰（不彻底消失）
+            kind = edge.kind === "cross" ? "cross" : "plain"
           }
         }
         return { edge, source, target, kind }
       })
       .filter((item): item is NonNullable<typeof item> => item != null)
       .sort((a, b) => EDGE_ORDER[a.kind] - EDGE_ORDER[b.kind])
-  }, [edges, focusId, nodeById])
+  }, [edges, focusId, activeSpotId, nodeById])
+
+  // 让焦点/悬停节点排在最后绘制，保证胶囊标签与光环永不被其他节点遮挡
+  const orderedNodes = useMemo(() => {
+    return [...renderNodes].sort((a, b) => {
+      const rank = (n: StarSimNode) => {
+        if (n.id === draggedId || n.id === hoveredId) return 3
+        if (n.id === selectedId) return 2
+        if (relatedIds.has(n.id)) return 1
+        return 0
+      }
+      return rank(a) - rank(b)
+    })
+  }, [renderNodes, draggedId, hoveredId, selectedId, relatedIds])
 
   const visitedCount = useMemo(() => nodes.filter((n) => n.visited !== false && n.status !== "unseen").length, [nodes])
   const hasCrossEdges = useMemo(() => edges.some((e) => e.kind === "cross"), [edges])
@@ -530,7 +620,7 @@ export function RelationStarCanvas({
   const arrowInId = `${markerPrefix}-star-in`
   const arrowWeakId = `${markerPrefix}-star-weak`
   const arrowOutId = `${markerPrefix}-star-out`
-  const markerScale = clamp(1 / Math.max(view.k, 0.5), 0.72, 1.4)
+  const markerScale = clamp(1 / Math.max(view.k, 0.55), 0.72, 1.32)
 
   if (loading && nodes.length === 0) {
     return (
@@ -538,7 +628,7 @@ export function RelationStarCanvas({
         ref={hostRef}
         role="region"
         aria-label="知识点关系图谱"
-        className="flex min-h-0 flex-1 items-center justify-center bg-surface text-[13.5px] text-ink-soft"
+        className="flex min-h-0 flex-1 items-center justify-center bg-surface-subtle text-[13.5px] text-ink-soft"
       >
         <div className="flex items-center gap-2">
           <Spinner />
@@ -554,9 +644,9 @@ export function RelationStarCanvas({
         ref={hostRef}
         role="region"
         aria-label="知识点关系图谱"
-        className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-surface px-6 py-12 text-center"
+        className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-surface-subtle px-6 py-12 text-center"
       >
-        <div className="grid size-11 place-items-center rounded-full border border-line bg-paper-2 text-sea">
+        <div className="grid size-11 place-items-center rounded-full border border-line bg-surface text-sea">
           <Sparkles className="size-5" aria-hidden="true" />
         </div>
         <div className="space-y-1">
@@ -594,7 +684,7 @@ export function RelationStarCanvas({
       ref={hostRef}
       role="region"
       aria-label="知识点关系图谱"
-      className="relative min-h-0 flex-1 overflow-hidden bg-surface bg-[radial-gradient(circle_at_1px_1px,var(--line)_1px,transparent_0)] bg-[length:24px_24px]"
+      className="relative min-h-0 flex-1 overflow-hidden bg-surface-subtle bg-[radial-gradient(circle_at_1px_1px,var(--line-light)_1px,transparent_0)] bg-[length:28px_28px]"
     >
       <svg
         ref={svgRef}
@@ -609,76 +699,88 @@ export function RelationStarCanvas({
         <defs>
           <marker
             id={arrowInId}
-            viewBox="0 0 12 10"
-            markerWidth={10 * markerScale}
-            markerHeight={8.4 * markerScale}
-            refX="3.0"
-            refY="5"
+            viewBox="0 0 8 8"
+            markerWidth={6.5 * markerScale}
+            markerHeight={6.5 * markerScale}
+            refX="1.6"
+            refY="4"
             orient="auto"
             markerUnits="userSpaceOnUse"
           >
-            <path d={SLEEK_ARROW_PATH} className="fill-sea stroke-sea" strokeWidth="0.8" strokeLinejoin="round" />
+            <path d={SLEEK_ARROW_PATH} className="fill-sea" />
           </marker>
           <marker
             id={arrowWeakId}
-            viewBox="0 0 12 10"
-            markerWidth={10 * markerScale}
-            markerHeight={8.4 * markerScale}
-            refX="3.0"
-            refY="5"
+            viewBox="0 0 8 8"
+            markerWidth={6.5 * markerScale}
+            markerHeight={6.5 * markerScale}
+            refX="1.6"
+            refY="4"
             orient="auto"
             markerUnits="userSpaceOnUse"
           >
-            <path d={SLEEK_ARROW_PATH} className="fill-ember stroke-ember" strokeWidth="0.8" strokeLinejoin="round" />
+            <path d={SLEEK_ARROW_PATH} className="fill-ember" />
           </marker>
           <marker
             id={arrowOutId}
-            viewBox="0 0 12 10"
-            markerWidth={8.8 * markerScale}
-            markerHeight={7.4 * markerScale}
-            refX="3.0"
-            refY="5"
+            viewBox="0 0 8 8"
+            markerWidth={6 * markerScale}
+            markerHeight={6 * markerScale}
+            refX="1.6"
+            refY="4"
             orient="auto"
             markerUnits="userSpaceOnUse"
           >
-            <path d={SLEEK_ARROW_PATH} className="fill-sea/75 stroke-sea/75" strokeWidth="0.75" strokeLinejoin="round" />
+            <path d={SLEEK_ARROW_PATH} className="fill-sea/75" />
           </marker>
         </defs>
 
         <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
-          {/* 多学科轻聚类水印标题 */}
+          {/* 多学科无框柔雾底晕 + 极简标题（去虚线框与盒子杂音） */}
           {domainClusters.length > 0 && (
             <g pointerEvents="none">
-              {domainClusters.map((cluster) => (
-                <text
-                  key={cluster.domain}
-                  x={cluster.x}
-                  y={cluster.y}
-                  textAnchor="middle"
-                  fontSize={12 / Math.sqrt(Math.max(view.k, 0.55))}
-                  fontWeight={600}
-                  className="fill-ink-disabled/80 stroke-surface"
-                  style={{ paintOrder: "stroke", strokeWidth: 4, strokeLinejoin: "round" }}
-                >
-                  {cluster.label} · {cluster.count}
-                </text>
-              ))}
+              {domainClusters.map((cluster) => {
+                const labelFont = clamp(11 / Math.sqrt(Math.max(view.k, 0.6)), 10, 12)
+                return (
+                  <g key={cluster.domain}>
+                    <ellipse
+                      cx={cluster.cx}
+                      cy={cluster.cy}
+                      rx={cluster.rx}
+                      ry={cluster.ry}
+                      stroke="none"
+                      className={cluster.index % 2 === 0 ? "fill-paper-2/75" : "fill-paper-2/60"}
+                    />
+                    <text
+                      x={cluster.cx}
+                      y={cluster.pillY + 2}
+                      textAnchor="middle"
+                      fontSize={labelFont}
+                      fontWeight={600}
+                      className="fill-ink-disabled stroke-surface-subtle"
+                      style={{ paintOrder: "stroke", strokeWidth: 3.5, strokeLinejoin: "round" }}
+                    >
+                      {cluster.label}
+                    </text>
+                  </g>
+                )
+              })}
             </g>
           )}
 
-          {/* 关联连线（先修边 + 跨学科点划线） */}
+          {/* 关联连线（极细 Obsidian 丝线 + 跨学科柔和弧线） */}
           <g pointerEvents="none">
             {orderedEdges.map(({ edge, source, target, kind }) => {
-              const sourceR = source.id === selectedId ? source.radius + 3 : source.radius
-              const targetR = target.id === selectedId ? target.radius + 3 : target.radius
+              const sourceR = source.id === selectedId || source.id === hoveredId ? source.radius + 0.8 : source.radius
+              const targetR = target.id === selectedId || target.id === hoveredId ? target.radius + 0.8 : target.radius
               const hasArrow = kind === "in" || kind === "weak" || kind === "out"
               const d = starEdgePath(
                 { x: source.x, y: source.y, r: sourceR },
                 { x: target.x, y: target.y, r: targetR },
                 {
                   curved: edge.kind === "cross",
-                  sourcePad: source.id === focusId ? 7 : 3,
-                  targetPad: (target.id === focusId ? 7 : 3) + (hasArrow ? 6.5 * markerScale : 0),
+                  sourcePad: source.id === focusId ? 4.5 : 2,
+                  targetPad: (target.id === focusId ? 4.5 : 2) + (hasArrow ? 5.2 * markerScale : 0),
                 },
               )
               if (!d) return null
@@ -696,25 +798,25 @@ export function RelationStarCanvas({
                   data-star-edge={edge.kind}
                   d={d}
                   fill="none"
-                  strokeLinecap="round"
+                  strokeLinecap={hasArrow ? "butt" : "round"}
                   markerEnd={markerEnd}
                   vectorEffect="non-scaling-stroke"
                   strokeWidth={
                     kind === "in" || kind === "weak" || kind === "cross_active"
-                      ? 2.1
+                      ? 1.5
                       : kind === "out"
-                        ? 1.7
+                        ? 1.3
                         : kind === "cross"
-                          ? 1.35
+                          ? 1.05
                           : kind === "dim"
-                            ? 0.9
-                            : 1.15
+                            ? 0.8
+                            : 0.95
                   }
                   strokeDasharray={
                     kind === "weak"
-                      ? "5 4"
+                      ? "4 3.5"
                       : edge.kind === "cross"
-                        ? "3 3.5"
+                        ? "3.5 3.5"
                         : undefined
                   }
                   className={cn(
@@ -723,8 +825,8 @@ export function RelationStarCanvas({
                     kind === "weak" && "stroke-ember",
                     kind === "out" && "stroke-sea/70",
                     kind === "cross_active" && "stroke-info",
-                    kind === "cross" && "stroke-info/55",
-                    kind === "plain" && "stroke-ink-disabled/35",
+                    kind === "cross" && "stroke-info/45",
+                    kind === "plain" && "stroke-ink-disabled/25",
                     kind === "dim" && "stroke-ink-disabled/15",
                   )}
                 />
@@ -732,18 +834,25 @@ export function RelationStarCanvas({
             })}
           </g>
 
-          {/* 关系图谱节点 */}
+          {/* Obsidian 精巧实心微星点节点（克制比例 + Bostock 分离白描边） */}
           <g>
-            {renderNodes.map((node) => {
+            {orderedNodes.map((node) => {
               const isSelected = node.id === selectedId
               const isHovered = node.id === hoveredId
-              const isFocus = node.id === focusId
+              const isDragged = node.id === draggedId
+              const isPrimary = isSelected || isHovered || isDragged
               const isNeighbor = relatedIds.has(node.id)
-              const isDim = Boolean(focusId && !isFocus && !isSelected && !isNeighbor)
-              const radius = isSelected ? node.radius + 3 : node.radius
+              const isSpotDim = Boolean(activeSpotId && !isPrimary && !isNeighbor)
+              const isRestDim = Boolean(!activeSpotId && selectedId && !isSelected && !isNeighbor)
+              const opacity = isSpotDim ? 0.22 : isRestDim ? 0.82 : 1
+
+              const radius = isPrimary ? node.radius + 0.8 : node.radius
               const showLabel = visibleLabelIds.has(node.id)
-              const isHero = node.id === heroId
-              const fontSize = Math.max(10.5, Math.min(13, 12 / Math.sqrt(Math.max(view.k, 0.65))))
+              const fontSize = clamp(11.2 / Math.sqrt(Math.max(view.k, 0.65)), 10, 12.2)
+              const masteryText = node.status === "unseen" ? "" : percent(node.point.mastery)
+              const pillText = masteryText ? `${node.name} ${masteryText}` : node.name
+              const pillW = Math.round(estimateTextWidth(pillText, fontSize) + 16)
+              const pillH = Math.round(fontSize + 8)
 
               return (
                 <g
@@ -754,7 +863,7 @@ export function RelationStarCanvas({
                   aria-label={node.name}
                   aria-pressed={isSelected}
                   transform={`translate(${node.x} ${node.y})`}
-                  opacity={isDim ? 0.28 : 1}
+                  opacity={opacity}
                   className="cursor-pointer outline-none transition-opacity duration-[140ms] ease-out-snappy motion-reduce:transition-none"
                   onPointerDown={(e) => handleNodePointerDown(e, node.id)}
                   onPointerEnter={() => setHoveredId(node.id)}
@@ -766,80 +875,94 @@ export function RelationStarCanvas({
                     {node.status === "unseen" ? labels.unseen : `${percent(node.point.mastery)} ${labels[node.status]}`}
                   </title>
 
-                  {/* 焦点/悬停径向光晕与双环 */}
-                  {(isSelected || isHovered) && (
+                  {/* 隐形扩大点击热区，确保小星点依然极易点选与拖拽 */}
+                  <circle r={Math.max(radius + 9, 15)} fill="transparent" />
+
+                  {/* 焦点/悬停：轻盈径向柔光 + 1.25px 细环（绝不笨重） */}
+                  {isPrimary && (
                     <>
                       <circle
-                        r={radius + 10}
-                        className={node.status === "risk" ? "fill-ember/15" : "fill-sea/14"}
+                        r={radius + 6.5}
+                        className={statusHaloFillClass(node.status)}
                         pointerEvents="none"
                       />
-                      <circle r={radius + 3} fill="none" className="stroke-surface" strokeWidth={2.5} pointerEvents="none" />
                       <circle
-                        r={radius + 5.2}
+                        r={radius + 2.8}
                         fill="none"
-                        className={node.status === "risk" ? "stroke-ember" : "stroke-sea"}
-                        strokeWidth={2}
+                        strokeWidth={1.25}
+                        className={statusRingStrokeClass(node.status)}
                         pointerEvents="none"
                       />
                     </>
                   )}
-                  {!isSelected && !isHovered && isNeighbor && (
-                    <circle r={radius + 6} className="fill-sea/10" pointerEvents="none" />
+
+                  {/* 1-hop 邻居悬停轻晕 */}
+                  {!isPrimary && isNeighbor && activeSpotId && (
+                    <circle r={radius + 3.5} className={statusHaloFillClass(node.status)} pointerEvents="none" />
                   )}
 
+                  {/* 核心实心微星点（Bostock 1.5px 画布同色分离描边） */}
                   <circle
                     r={radius}
-                    strokeWidth={isSelected ? 2 : 1.5}
-                    strokeDasharray={node.status === "unseen" || node.status === "verify" ? "3.5 3" : undefined}
+                    strokeWidth={node.status === "unseen" ? 1.25 : 1.5}
                     className={cn(
-                      isSelected && node.status === "mastered" && "fill-sea stroke-sea",
-                      !isSelected && node.status === "mastered" && "fill-sea-subtle stroke-sea/50",
-                      node.status === "risk" && "fill-ember-subtle stroke-ember",
-                      node.status === "familiar" && "fill-surface stroke-ember/75",
-                      node.status === "verify" && "fill-surface stroke-sea/70",
-                      node.status === "unseen" && "fill-surface stroke-ink-disabled/60",
+                      statusFillClass(node.status),
+                      node.status === "unseen" ? "stroke-ink-disabled/55" : "stroke-surface-subtle",
                     )}
                   />
 
-                  <NodeGlyph
-                    status={node.status}
-                    selected={isSelected}
-                    size={Math.max(10, Math.min(15, radius * 0.92))}
-                  />
-
-                  {/* 建议起点小标记点 */}
-                  {isHero && (
-                    <circle
-                      cx={radius * 0.72}
-                      cy={-radius * 0.72}
-                      r={3.5}
-                      className="fill-sea stroke-surface"
-                      strokeWidth={1.5}
-                      pointerEvents="none"
-                    />
-                  )}
-
-                  {showLabel && (
-                    <text
-                      y={radius + 15}
-                      textAnchor="middle"
-                      fontSize={fontSize}
-                      fontWeight={isSelected || isHovered ? 600 : isNeighbor || node.degree >= 3 ? 500 : 400}
-                      className={cn(
-                        "stroke-surface",
-                        node.status === "unseen" ? "fill-ink-disabled" : "fill-ink",
-                      )}
-                      style={{
-                        pointerEvents: "none",
-                        paintOrder: "stroke",
-                        strokeWidth: 4,
-                        strokeLinejoin: "round",
-                      }}
-                    >
-                      {node.name}
-                    </text>
-                  )}
+                  {/* 标签：焦点/悬停使用极简雾白胶囊（中性细边，与整体 UI 统一），其余使用干净无框字 */}
+                  {showLabel &&
+                    (isPrimary ? (
+                      <g transform={`translate(0 ${radius + 12 + pillH / 2 - 3})`} pointerEvents="none">
+                        <rect
+                          x={-pillW / 2}
+                          y={-pillH / 2}
+                          width={pillW}
+                          height={pillH}
+                          rx={pillH / 2}
+                          strokeWidth={1}
+                          className="fill-surface stroke-line"
+                        />
+                        <text
+                          y={fontSize * 0.35}
+                          textAnchor="middle"
+                          fontSize={fontSize}
+                          fontWeight={600}
+                          className="fill-ink"
+                        >
+                          {node.name}
+                          {masteryText && (
+                            <tspan dx={4} fontWeight={600} className={cn("tabular-nums", statusTextAccentClass(node.status))}>
+                              {masteryText}
+                            </tspan>
+                          )}
+                        </text>
+                      </g>
+                    ) : (
+                      <text
+                        y={radius + 13}
+                        textAnchor="middle"
+                        fontSize={fontSize}
+                        fontWeight={isNeighbor || node.degree >= 4 ? 500 : 400}
+                        className={cn(
+                          "stroke-surface-subtle",
+                          node.status === "unseen"
+                            ? "fill-ink-disabled"
+                            : isNeighbor
+                              ? "fill-ink"
+                              : "fill-ink-soft",
+                        )}
+                        style={{
+                          pointerEvents: "none",
+                          paintOrder: "stroke",
+                          strokeWidth: 3.4,
+                          strokeLinejoin: "round",
+                        }}
+                      >
+                        {node.name}
+                      </text>
+                    ))}
                 </g>
               )
             })}
@@ -893,7 +1016,7 @@ export function RelationStarCanvas({
               <span className="hidden sm:inline">显示</span>
             </button>
           </PopoverTrigger>
-          <PopoverContent align="end" className="w-60 space-y-3 p-3.5 text-[12.5px]">
+          <PopoverContent align="end" className="w-64 space-y-3 p-3.5 text-[12.5px]">
             <div className="text-[12px] font-semibold text-ink">关系图谱显示</div>
             <label className="flex cursor-pointer items-center justify-between gap-3">
               <span className={cn("text-ink-soft", !isCrossDomainScope && "text-ink-disabled")}>
@@ -922,6 +1045,37 @@ export function RelationStarCanvas({
                 aria-label="始终显示全部标签"
               />
             </label>
+
+            <div className="space-y-2 border-t border-line-light pt-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] text-ink-soft">节点间距</span>
+                <div role="group" aria-label="节点间距" className="inline-flex rounded-full border border-line bg-surface-subtle p-0.5">
+                  {SPACING_LABELS.map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setSpacingPreset(item.id)}
+                      className={cn(
+                        "rounded-full px-2 py-0.5 text-[11px] font-medium transition-colors duration-[140ms] ease-out-snappy focus-ring",
+                        spacingPreset === item.id
+                          ? "bg-surface text-sea"
+                          : "text-ink-disabled can-hover:hover:text-ink-soft",
+                      )}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRelayoutSeq((v) => v + 1)}
+                className="flex w-full items-center justify-center gap-1.5 rounded-lg border border-line bg-surface-subtle py-1.5 text-[12px] font-medium text-ink-soft transition-colors duration-[140ms] ease-out-snappy can-hover:hover:border-sea/45 can-hover:hover:text-sea focus-ring"
+              >
+                <RefreshCw className="size-3" aria-hidden="true" />
+                重新排布力导向图
+              </button>
+            </div>
           </PopoverContent>
         </Popover>
       </div>
@@ -967,12 +1121,12 @@ export function RelationStarCanvas({
           {hasCrossEdges && (
             <span className="inline-flex items-center gap-1.5">
               <svg viewBox="0 0 18 8" className="h-2 w-4 shrink-0" fill="none" aria-hidden="true">
-                <path d="M1 4h16" className="stroke-info" strokeWidth="1.6" strokeDasharray="3 3" strokeLinecap="round" />
+                <path d="M1 4h16" className="stroke-info" strokeWidth="1.5" strokeDasharray="3.5 3.5" strokeLinecap="round" />
               </svg>
               跨学科
             </span>
           )}
-          <span className="text-ink-disabled/75">节点越大表示关联越密</span>
+          <span className="text-ink-disabled/75">星点越大表示关联越密</span>
         </div>
       )}
     </div>

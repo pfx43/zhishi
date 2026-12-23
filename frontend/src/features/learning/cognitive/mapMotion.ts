@@ -8,6 +8,8 @@ export type MapPoint = {
   x: number
   y: number
   r: number
+  /** 卡片式节点垂直半高（缺省时回退为 r，兼容圆形节点） */
+  ry?: number
 }
 
 export type MapPose = {
@@ -86,34 +88,63 @@ export function buildStageWindow(total: number, activeIndex: number, maxVisible:
 export type EdgePathOptions = {
   /** 跨越的阶段列数（相邻列为 1，跨过中间列时 >= 2）。 */
   columnSpan?: number
-  /** 跨列拱弧方向：-1 向上绕行，1 向下绕行。 */
+  /** 跨列拱弧方向：-1 向上绕行，1 向下绕行（未指定 viaY 时使用）。 */
   arcDirection?: -1 | 1
-  /** 起点与源节点圆周的间距。 */
+  /** 跨列穿行安全走廊 Y 坐标（避开中间列卡片，零穿切）。 */
+  viaY?: number
+  /** 源节点右侧端口垂直偏移（多条出边分流，避免叠线）。 */
+  sourceOffsetY?: number
+  /** 目标节点左侧端口垂直偏移（多条入边分流，避免箭头重叠）。 */
+  targetOffsetY?: number
+  /** 起点与源节点右边缘的间距。 */
   startPadding?: number
-  /** 终点与目标节点圆周的间距（给箭头留出落点）。 */
+  /** 终点与目标节点左边缘的间距（给箭头留出落点）。 */
   endPadding?: number
 }
 
 export function edgePath(source: MapPoint, target: MapPoint, options?: EdgePathOptions) {
-  const x1 = source.x + source.r + (options?.startPadding ?? 3)
-  const x2 = target.x - target.r - (options?.endPadding ?? 3)
-  const columnSpan = options?.columnSpan ?? 1
-  if (columnSpan <= 1 || x2 <= x1) {
-    const mid = (x1 + x2) / 2
-    return `M ${x1} ${source.y} C ${mid} ${source.y}, ${mid} ${target.y}, ${x2} ${target.y}`
-  }
-  const direction = options?.arcDirection ?? -1
+  const x1 = round1(source.x + source.r + (options?.startPadding ?? 2))
+  const x2 = round1(target.x - target.r - (options?.endPadding ?? 2))
+  const y1 = round1(source.y + (options?.sourceOffsetY ?? 0))
+  const y2 = round1(target.y + (options?.targetOffsetY ?? 0))
   const span = x2 - x1
-  const cp1x = Math.round((x1 + span * 0.25) * 10) / 10
-  const cp2x = Math.round((x2 - span * 0.25) * 10) / 10
-  const bow = Math.min(84, 36 + (columnSpan - 1) * 16) * direction
-  const anchorY = direction < 0 ? Math.min(source.y, target.y) : Math.max(source.y, target.y)
-  const cpy = Math.round((anchorY + bow) * 10) / 10
-  return `M ${x1} ${source.y} C ${cp1x} ${cpy}, ${cp2x} ${cpy}, ${x2} ${target.y}`
+  const dy = y2 - y1
+  const columnSpan = options?.columnSpan ?? 1
+
+  if (columnSpan <= 1 || span <= 12) {
+    // 极简自然缓弧：张力克制（0.38），顺势舒展无生硬 S 折角，箭头与曲线自然顺接
+    const c = round1(Math.max(4, span * 0.38))
+    const cp1y = round1(y1 + dy * 0.18)
+    const cp2y = round1(y2 - dy * 0.14)
+    return `M ${x1} ${y1} C ${round1(x1 + c)} ${cp1y}, ${round1(x2 - c)} ${cp2y}, ${x2} ${y2}`
+  }
+
+  // 跨列单段三次贝塞尔精准穿廊：在 t=0.5 严格经过 (midX, viaY)，低倾角缓穿中间列不擦角
+  const direction = options?.arcDirection ?? -1
+  const fallbackAnchor = direction < 0 ? Math.min(y1, y2) : Math.max(y1, y2)
+  const rawViaY = options?.viaY ?? fallbackAnchor + Math.min(76, 38 + (columnSpan - 1) * 14) * direction
+  const isMonotonic = rawViaY >= Math.min(y1, y2) - 4 && rawViaY <= Math.max(y1, y2) + 4
+  // 上行时走廊略向下偏移、下行时略向上偏移，防止曲线在 t=0.68 处擦碰中间列卡片外角
+  const viaY = round1(rawViaY + (isMonotonic ? clampNum(-dy * 0.08, -7, 7) : 0))
+  const midAvgY = (y1 + y2) / 2
+  const cpCenterY = (4 * viaY - midAvgY) / 3
+  const tilt = clampNum(dy * (isMonotonic ? 0.12 : 0.08), -32, 32)
+  const c = round1(span * 0.38)
+  const cp1y = round1(cpCenterY - tilt)
+  const cp2y = round1(cpCenterY + tilt)
+  return `M ${x1} ${y1} C ${round1(x1 + c)} ${cp1y}, ${round1(x2 - c)} ${cp2y}, ${x2} ${y2}`
+}
+
+function clampNum(v: number, min: number, max: number) {
+  return Math.min(max, Math.max(min, v))
+}
+
+function round1(v: number) {
+  return Math.round(v * 10) / 10
 }
 
 export function nodePose(point: MapPoint, nodeWidth: number): MapPose {
-  return { left: point.x - nodeWidth / 2, top: point.y - point.r }
+  return { left: point.x - nodeWidth / 2, top: point.y - (point.ry ?? point.r) }
 }
 
 function clonePoints(points: ReadonlyMap<string, MapPoint>) {
@@ -132,10 +163,13 @@ function interpolatePoints(from: ReadonlyMap<string, MapPoint>, to: ReadonlyMap<
       next.set(id, { ...target })
       return
     }
+    const startRy = start.ry ?? start.r
+    const targetRy = target.ry ?? target.r
     next.set(id, {
       x: lerp(start.x, target.x, t),
       y: lerp(start.y, target.y, t),
       r: lerp(start.r, target.r, t),
+      ...(target.ry != null || start.ry != null ? { ry: lerp(startRy, targetRy, t) } : {}),
     })
   })
   return next

@@ -1294,4 +1294,17 @@ html:active-view-transition-type(backward)::view-transition-new(route-content) {
   position: relative;
   z-index: 2;
 }
+
+@keyframes map-edge-flow {
+  from { stroke-dashoffset: 16; }
+  to { stroke-dashoffset: 0; }
+}
+.map-edge-flow {
+  animation: map-edge-flow 1.8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .map-edge-flow {
+    animation: none;
+  }
+}
 /* (已并入上方统一的 prefers-reduced-motion 降级块) */

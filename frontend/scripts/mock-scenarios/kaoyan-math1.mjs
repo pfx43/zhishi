@@ -4,6 +4,14 @@
  * 默认模式不受任何影响，确保 Playwright E2E 零回归。
  */
 
+import {
+  KAOYAN_DOC_EXAM_ID,
+  KAOYAN_DOC_EXAM_NAME,
+  createExtraKaoyanQuestions,
+  createSeededKaoyanChats,
+  createSeededStudyPlans,
+} from "./kaoyan-pages-data.mjs"
+
 export const KAOYAN_DEFAULT_TODAY = "2026-12-20"
 export const KAOYAN_ACCOUNT = "kaoyan.demo@bamborder.test"
 export const KAOYAN_GOAL_TARGET_DATE = "2027-01-10"
@@ -181,7 +189,7 @@ export function createKaoyanQuestions() {
     },
   ]
   // 轮换正确选项位置，避免全部答案都是 A，更贴近真实试卷
-  return raw.map((item, index) => {
+  const base = raw.map((item, index) => {
     const n = item.options.length
     const target = (index + 1) % n
     const options = item.options.slice()
@@ -190,6 +198,7 @@ export function createKaoyanQuestions() {
     const letters = ["A", "B", "C", "D"]
     return { ...item, options: options.map((opt, i) => ({ key: letters[i], text: opt.text })), correct_answer: letters[target] }
   })
+  return [...base, ...createExtraKaoyanQuestions()]
 }
 
 export function createKaoyanState({ today, now, defaultTcnMode }) {
@@ -232,10 +241,21 @@ export function createKaoyanState({ today, now, defaultTcnMode }) {
     ...primaryDoc,
     id: KAOYAN_DOC_LINALG_ID,
     name: KAOYAN_DOC_LINALG_NAME,
-    question_count: 0,
+    question_count: 2,
     page_count: 18,
     word_count: 6400,
     size_bytes: 142080,
+  }
+  const examDoc = {
+    ...primaryDoc,
+    id: KAOYAN_DOC_EXAM_ID,
+    name: KAOYAN_DOC_EXAM_NAME,
+    material_kind: "exam_paper",
+    material_kind_title: "真题试卷",
+    question_count: 6,
+    page_count: 8,
+    word_count: 4200,
+    size_bytes: 196608,
   }
 
   const tasks = [
@@ -341,7 +361,7 @@ export function createKaoyanState({ today, now, defaultTcnMode }) {
       {
         id: "km-note-1",
         title: "洛必达法则三个前提与经典反例",
-        content_md: "## 三个必查前提\n1. 必须是 $0/0$ 或 $\\infty/\\infty$ 型不定式。\n2. 去心邻域内分子分母均可导，且 $g'(x) \\neq 0$。\n3. $\\lim f'(x)/g'(x)$ 存在或为 $\\infty$（**充分非必要**）。\n\n## 高频反例\n- $\\lim_{x\\to\\infty} \\frac{x+\\sin x}{x} = 1$，但求导后 $1+\\cos x$ 震荡无极限。",
+        content_md: "## 三个必查前提\n1. 必须是 0/0 或 ∞/∞ 型不定式。\n2. 去心邻域内分子分母均可导，且 g'(x) ≠ 0。\n3. lim f'(x)/g'(x) 存在或为 ∞（**充分非必要**）。\n\n## 高频反例\n\n$$\\lim_{x\\to\\infty} \\frac{x+\\sin x}{x} = \\lim_{x\\to\\infty}\\left(1 + \\frac{\\sin x}{x}\\right) = 1$$\n\n直接上下求导会出现 $1 + \\cos x$ 震荡无极限，但原极限存在且等于 $1$。",
         note_type: "manual",
         folder: "考研数一·高数",
         tags: ["洛必达法则", "极限概念"],
@@ -368,12 +388,25 @@ export function createKaoyanState({ today, now, defaultTcnMode }) {
       {
         id: "km-note-3",
         title: "中值定理辅助函数构造速查",
-        content_md: "遇到 $f'(\\xi) + p(\\xi) f(\\xi) = 0$ 时，优先构造积分因子 $F(x) = e^{\\int p(x)dx} f(x)$，再用罗尔定理收尾。",
+        content_md: "遇到 f'(ξ) + p(ξ)·f(ξ) = 0 时，优先构造积分因子 F(x) = e^(∫p(x)dx)·f(x)，再用罗尔定理收尾。\n\n$$F(x) = e^{\\int p(x)\\,dx}\\cdot f(x)$$",
         note_type: "manual",
         folder: "考研数一·高数",
         tags: ["微分中值定理"],
         created_at: `${d(0)}T10:30:00+08:00`,
         updated_at: `${d(0)}T10:30:00+08:00`,
+      },
+    ],
+    [
+      "km-note-4",
+      {
+        id: "km-note-4",
+        title: "洛必达震荡反例错题复盘",
+        content_md: "### 错因\n看到 0/0 或 ∞/∞ 就条件反射上下求导，忽略了「导数比值极限需存在或为 ∞」的前提。\n\n### 修正策略\n1. 先观察是否含 sin x / cos x 等有界震荡项；\n2. 优先拆项或等价替换，再判断是否套用洛必达。",
+        note_type: "manual",
+        folder: "错题复盘",
+        tags: ["洛必达法则", "错题复盘"],
+        created_at: `${d(-1)}T19:20:00+08:00`,
+        updated_at: `${d(-1)}T19:25:00+08:00`,
       },
     ],
   ])
@@ -405,7 +438,7 @@ export function createKaoyanState({ today, now, defaultTcnMode }) {
       attributes: { exam: "kaoyan_math1" },
     },
     pendingSync: 1,
-    documents: [primaryDoc, linalgDoc],
+    documents: [primaryDoc, linalgDoc, examDoc],
     jobs: new Map(),
     uploads: new Map(),
     tasks,
@@ -424,7 +457,11 @@ export function createKaoyanState({ today, now, defaultTcnMode }) {
     reminderDismissed: false,
     pluginEnabled: false,
     englishWordbookEnabled: true,
-    chats: new Map(),
+    chats: createSeededKaoyanChats(today, shiftISO),
+    studyPlans: createSeededStudyPlans(questions, today, shiftISO),
+    questionNotes: new Map([
+      ["km-q-1", [{ id: "qn-1", question_id: "km-q-1", document_id: KAOYAN_DOC_ID, content_md: "考场看到 x→∞ 且带 sin x 立即先想有界量除以无穷大！", created_at: `${d(-1)}T19:08:00+08:00` }]],
+    ]),
     targeted: new Map(),
     c6Entries: new Map(),
     quiz: new Map([

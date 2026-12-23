@@ -152,6 +152,7 @@ Screenshot_*.jpg
 .playwright-mcp/
 playwright-report/
 test-results/
+deliverables/
 # apk 方案的打包产物（README 和 scripts 要提交）
 apk生成技术方案/*.zip
 

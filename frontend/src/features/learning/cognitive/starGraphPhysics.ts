@@ -85,10 +85,32 @@ export function computeDomainAnchors(
     return result
   }
 
-  const rx = Math.max(130, Math.min(280, width * 0.28))
-  const ry = Math.max(105, Math.min(210, height * 0.26))
+  if (domains.length === 2) {
+    const isLandscape = width >= 520
+    const rx = isLandscape ? Math.max(185, Math.min(300, width * 0.3)) : Math.max(84, width * 0.22)
+    const ry = isLandscape ? Math.max(32, Math.min(72, height * 0.08)) : Math.max(120, height * 0.24)
+    const [first, second] = domains
+    result.set(first[0], {
+      domain: first[0],
+      label: first[1].label,
+      x: isLandscape ? cx - rx * 0.88 : cx - rx * 0.28,
+      y: isLandscape ? cy - ry * 0.28 : cy - ry * 0.85,
+      count: first[1].count,
+    })
+    result.set(second[0], {
+      domain: second[0],
+      label: second[1].label,
+      x: isLandscape ? cx + rx * 0.92 : cx + rx * 0.28,
+      y: isLandscape ? cy + ry * 0.28 : cy + ry * 0.85,
+      count: second[1].count,
+    })
+    return result
+  }
+
+  const rx = Math.max(175, Math.min(320, width * 0.32))
+  const ry = Math.max(120, Math.min(220, height * 0.27))
   domains.forEach(([domain, info], index) => {
-    const angle = -Math.PI / 2 + (index / domains.length) * Math.PI * 2
+    const angle = -Math.PI * 0.82 + (index / domains.length) * Math.PI * 2
     result.set(domain, {
       domain,
       label: info.label,
@@ -103,12 +125,13 @@ export function computeDomainAnchors(
 export function buildStarGraphNodes(
   nodes: readonly FootprintNode[],
   edges: readonly FootprintEdge[],
-  options: { width: number; height: number; clusterByDomain: boolean },
+  options: { width: number; height: number; clusterByDomain: boolean; spacing?: number },
 ): StarSimNode[] {
   const width = Math.max(options.width, 320)
   const height = Math.max(options.height, 280)
   const cx = width / 2
   const cy = height / 2
+  const sp = clamp(options.spacing ?? 1, 0.72, 1.5)
 
   const degreeById = new Map<string, number>()
   const nodeIds = new Set(nodes.map((n) => n.id))
@@ -129,9 +152,10 @@ export function buildStarGraphNodes(
     const degree = degreeById.get(point.id) ?? 0
     const status = classify(point)
     const visited = status !== "unseen"
+    // Obsidian 精巧微星点尺寸：普通点 6~7px，高连接度枢纽克制在 8.5~9px 以内，绝不笨重
     const radius = visited
-      ? Math.round((12 + Math.min(10, Math.sqrt(degree) * 3.8)) * 10) / 10
-      : 9.5
+      ? round1(4.6 + Math.min(4.4, Math.sqrt(degree) * 1.65))
+      : 3.6
     const domain = point.domain || domainOfId(point.id, "default")
     const anchor = domainAnchors.get(domain) ?? { domain, label: domainName(domain, point.domain_label), x: cx, y: cy, count: 1 }
     const localIdx = domainCounters.get(domain) ?? 0
@@ -141,7 +165,7 @@ export function buildStarGraphNodes(
     const baseX = useCluster ? anchor.x : cx
     const baseY = useCluster ? anchor.y : cy
     const spreadIdx = useCluster ? localIdx : index
-    const ringRadius = spreadIdx === 0 ? 0 : 48 + Math.sqrt(spreadIdx) * (useCluster ? 44 : 52)
+    const ringRadius = spreadIdx === 0 ? 0 : (54 + Math.sqrt(spreadIdx) * (useCluster ? 52 : 62)) * sp
     const angle = spreadIdx * GOLDEN_ANGLE + hashString(point.id) * 0.45
 
     return {
@@ -175,6 +199,7 @@ export function stepStarSimulation(
     clusterByDomain: boolean
     alpha: number
     velocityDecay?: number
+    spacing?: number
   },
 ): void {
   const n = simNodes.length
@@ -183,14 +208,16 @@ export function stepStarSimulation(
   const cx = Math.max(options.width, 320) / 2
   const cy = Math.max(options.height, 280) / 2
   const alpha = options.alpha
-  const decay = options.velocityDecay ?? 0.62
+  const decay = options.velocityDecay ?? 0.66
+  const sp = clamp(options.spacing ?? 1, 0.72, 1.5)
   const byId = new Map<string, StarSimNode>(simNodes.map((node) => [node.id, node]))
 
   const domainCount = new Set(simNodes.map((node) => node.domain)).size
   const clusterActive = options.clusterByDomain && domainCount > 1
 
-  // 1) Pairwise Coulomb repulsion (softened to avoid explosions)
-  const charge = n <= 16 ? 2600 : n <= 48 ? 3100 : 3500
+  // 1) Pairwise Coulomb repulsion (spacious Obsidian constellation breathing room)
+  const baseCharge = n <= 14 ? 5400 : n <= 36 ? 6400 : 7200
+  const charge = baseCharge * sp * sp
   for (let i = 0; i < n; i += 1) {
     const a = simNodes[i]
     for (let j = i + 1; j < n; j += 1) {
@@ -204,9 +231,9 @@ export function stepStarSimulation(
         dy = Math.sin(jitter)
         distSq = 1
       }
-      if (distSq > 520 * 520) continue
+      if (distSq > 760 * 760) continue
       const dist = Math.sqrt(distSq)
-      const force = (charge * alpha) / (distSq + 220)
+      const force = (charge * alpha) / (distSq + 260)
       const fx = (dx / dist) * force
       const fy = (dy / dist) * force
       a.vx -= fx
@@ -216,7 +243,7 @@ export function stepStarSimulation(
     }
   }
 
-  // 2) Spring attraction along edges
+  // 2) Spring attraction along edges (inner tightly bound, cross-domain softly bridged)
   for (const edge of edges) {
     const source = byId.get(edge.source)
     const target = byId.get(edge.target)
@@ -230,8 +257,8 @@ export function stepStarSimulation(
       dist = 1
     }
     const idealDist =
-      (edge.kind === "cross" ? 168 : 112) + (source.radius + target.radius) * 0.8
-    const strength = edge.kind === "cross" ? 0.045 : 0.095
+      (edge.kind === "cross" ? 225 : 132) * sp + (source.radius + target.radius) * 1.15
+    const strength = edge.kind === "cross" ? 0.02 : 0.068
     const delta = ((dist - idealDist) / dist) * strength * alpha
     const sx = dx * delta
     const sy = dy * delta
@@ -242,7 +269,7 @@ export function stepStarSimulation(
   }
 
   // 3) Gentle center / domain-cluster gravity
-  const pullStrength = (clusterActive ? 0.055 : 0.036) * alpha
+  const pullStrength = (clusterActive ? 0.028 : 0.022) * alpha
   for (const node of simNodes) {
     const tx = clusterActive ? node.anchorX : cx
     const ty = clusterActive ? node.anchorY : cy
@@ -266,8 +293,8 @@ export function stepStarSimulation(
     node.y += node.vy
   }
 
-  // 5) Hard collision separation so labels & circles stay breathable
-  const minPadding = 26
+  // 5) Hard collision separation so labels & solid orbs stay crisp and never collide
+  const minPadding = Math.round(56 * sp)
   for (let pass = 0; pass < 2; pass += 1) {
     for (let i = 0; i < n; i += 1) {
       const a = simNodes[i]
@@ -308,7 +335,7 @@ export function stepStarSimulation(
 export function convergeStarSimulation(
   simNodes: StarSimNode[],
   edges: readonly FootprintEdge[],
-  options: { width: number; height: number; clusterByDomain: boolean; ticks?: number },
+  options: { width: number; height: number; clusterByDomain: boolean; ticks?: number; spacing?: number },
 ): void {
   const ticks = options.ticks ?? 120
   let alpha = 0.9
@@ -322,7 +349,7 @@ export function computeFitTransform(
   simNodes: readonly StarSimNode[],
   width: number,
   height: number,
-  padding = 64,
+  padding = 60,
 ): StarViewTransform {
   if (simNodes.length === 0 || width <= 1 || height <= 1) {
     return { x: 0, y: 0, k: 1 }
@@ -332,11 +359,12 @@ export function computeFitTransform(
   let minY = Infinity
   let maxY = -Infinity
   for (const node of simNodes) {
-    const labelExtraX = Math.max(node.radius + 26, 46)
-    const labelExtraBottom = node.radius + 28
+    const labelExtraX = Math.max(node.radius + 44, 56)
+    const labelExtraTop = node.radius + 34
+    const labelExtraBottom = node.radius + 34
     minX = Math.min(minX, node.x - labelExtraX)
     maxX = Math.max(maxX, node.x + labelExtraX)
-    minY = Math.min(minY, node.y - node.radius - 14)
+    minY = Math.min(minY, node.y - labelExtraTop)
     maxY = Math.max(maxY, node.y + labelExtraBottom)
   }
   const graphW = Math.max(120, maxX - minX)
@@ -388,8 +416,8 @@ export function computeVisibleLabelIds(
   const boxFor = (node: StarSimNode) => {
     const sx = node.x * zoom
     const sy = (node.y + node.radius + 14) * zoom
-    const halfW = Math.min(68, Math.max(28, node.name.length * 6.2))
-    const halfH = 10
+    const halfW = Math.min(64, Math.max(26, node.name.length * 5.8))
+    const halfH = 9.5
     return { x1: sx - halfW, y1: sy - halfH, x2: sx + halfW, y2: sy + halfH }
   }
 
