@@ -19,6 +19,7 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
@@ -34,6 +35,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import org.json.JSONObject
 
 /**
  * 竹渐 Android 壳：本地后端和 WebView 首屏就绪后，移除原生启动画面。
@@ -61,6 +63,8 @@ class MainActivity : AppCompatActivity() {
     private var fileChooserCallback: ValueCallback<Array<Uri>>? = null
     /** 拍照上传（capture="environment"）对应的临时照片 URI */
     private var pendingCameraUri: Uri? = null
+    /** Android 自动更新：检查清单、下载 APK、调起安装器（UpdateBridge 同模块访问） */
+    internal lateinit var updater: AppUpdater
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -81,6 +85,12 @@ class MainActivity : AppCompatActivity() {
                         main.removeCallbacks(firstScreenProbe)
                         main.post(firstScreenProbe)
                     }
+                }
+
+                override fun onPageFinished(view: WebView?, url: String?) {
+                    super.onPageFinished(view, url)
+                    // 页面就绪后注入 window.zhishi 更新桥（UpdateCard 读取）
+                    injectUpdateShim()
                 }
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
@@ -154,6 +164,11 @@ class MainActivity : AppCompatActivity() {
             setAcceptThirdPartyCookies(webView, true)
         }
 
+        // Android 自动更新桥：native 方法同步返回 JSON，assets/update-bridge.js 负责包成 Promise
+        updater = AppUpdater(applicationContext)
+        updater.onStateChanged = { state -> pushUpdateState(state) }
+        webView.addJavascriptInterface(UpdateBridge(this), "ZhishiAndroidNative")
+
         // Android 15+ 强制 edge-to-edge：应用全屏绘制，内容会顶到状态栏/导航栏下面。
         // setDecorFitsSystemWindows(true) 在 API 35+ 已失效，只能自己吃 insets。
         //
@@ -210,7 +225,12 @@ class MainActivity : AppCompatActivity() {
                 while (!startupResolved && SystemClock.elapsedRealtime() < startupDeadline) {
                     if (backendResponds()) {
                         logStartup("本地服务就绪")
-                        main.post { if (!startupResolved && !isDestroyed) webView.loadUrl(APP_URL) }
+                        main.post {
+                            if (!startupResolved && !isDestroyed) {
+                                webView.loadUrl(APP_URL)
+                                scheduleUpdateChecks()
+                            }
+                        }
                         return@submit
                     }
                     Thread.sleep(150)
@@ -324,6 +344,54 @@ class MainActivity : AppCompatActivity() {
 
     private fun logStartup(phase: String) {
         Log.i(TAG, "$phase（启动后 ${SystemClock.elapsedRealtime() - startupBegan} ms）")
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (!::updater.isInitialized) return
+        // 从「允许安装未知应用」设置页返回：已授权则继续调起系统安装器
+        val result = updater.resumeInstallIfPending(this) ?: return
+        Log.i(TAG, "resume install: $result")
+        if (!result.optBoolean("ok", false)) {
+            Toast.makeText(this, result.optString("message", "无法安装更新"), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** 启动就绪后延迟 5 秒自动检查一次，之后每 6 小时检查一次。 */
+    private fun scheduleUpdateChecks() {
+        main.removeCallbacks(autoUpdateCheck)
+        main.postDelayed(autoUpdateCheck, AppUpdater.UPDATE_INITIAL_DELAY_MS)
+    }
+
+    private val autoUpdateCheck = object : Runnable {
+        override fun run() {
+            if (!::updater.isInitialized) return
+            updater.check()
+            main.postDelayed(this, AppUpdater.UPDATE_CHECK_INTERVAL_MS)
+        }
+    }
+
+    /** 注入 assets/update-bridge.js：把 window.ZhishiAndroidNative 包装成 window.zhishi。 */
+    private fun injectUpdateShim() {
+        val js = try {
+            assets.open("update-bridge.js").bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } catch (e: Exception) {
+            Log.w(TAG, "读取 update-bridge.js 失败", e)
+            return
+        }
+        webView.evaluateJavascript(js, null)
+    }
+
+    /** 把更新状态变化推给前端（UpdateCard 通过 onUpdateStatus 订阅）。 */
+    private fun pushUpdateState(state: JSONObject) {
+        if (isFinishing || isDestroyed) return
+        main.post {
+            if (isFinishing || isDestroyed) return@post
+            webView.evaluateJavascript(
+                "window.__zhishiAndroidPush && window.__zhishiAndroidPush($state);",
+                null,
+            )
+        }
     }
 
     override fun onDestroy() {

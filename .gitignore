@@ -113,6 +113,9 @@ desktop/Zhishi/
 desktop/zhishi-backend/
 desktop/build/
 desktop/_newbackend/
+desktop/_publish/
+desktop/release-out/
+android-probe/release-out/
 desktop/*.zip
 desktop/app/node_modules/
 desktop/app/release/
@@ -183,3 +186,11 @@ data/*.db.pre-multiuser.bak
 docs/ssh_key/
 *.pem
 
+
+
+# Android release 正式签名（勿提交）
+android-probe/key.properties
+android-probe/*.jks
+
+# 公开资料构建产物（PDF 不进库，仅提交 catalog.json 与文本类资料）
+public-library/dist/

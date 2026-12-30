@@ -180,10 +180,21 @@ export interface ZhixuLoginResult {
   email?: string
 }
 
-/** GET /api/v1/auth/captcha（本地图形人机验证，登录/注册共用） */
+/** GET /api/v1/auth/captcha（本地选图人机验证，登录/注册共用） */
+export interface AuthCaptchaTile {
+  index: number
+  image_data_url: string
+}
+
 export interface AuthCaptcha {
   captcha_id: string
-  image_data_url: string
+  /** 选图验证（Steam 风格九宫格）：按 prompt 选出所有包含目标物体的图片 */
+  challenge_type?: "image_select"
+  prompt?: string
+  target?: string
+  tiles?: AuthCaptchaTile[]
+  rows?: number
+  columns?: number
   expires_in?: number
   scene?: string
 }
@@ -206,6 +217,8 @@ export interface ZhixuRegisterPolicy {
     site_key?: string | null
     [key: string]: unknown
   } | null
+  /** 后端合并后的统一策略：本次注册是否必须通过本地选图人机验证 */
+  local_captcha_required?: boolean
   invite_code_required?: boolean
   blocked_email_domains?: string[]
   [key: string]: unknown
@@ -341,11 +354,9 @@ export const authApi = {
     /** image provider 的图形码 id + 用户输入 */
     captcha_id?: string
     captcha_answer?: string
-    /** 本地图形人机验证（云端未开验证且无 register_ticket 时要求） */
+    /** 本地图形人机验证（云端未开验证时要求） */
     human_captcha_id?: string
     human_captcha_answer?: string
-    /** 发邮箱验证码成功时签发的一次性票据（免重输本地图形码） */
-    register_ticket?: string
   }) {
     return request<ZhixuRegisterResult>("POST", "/api/v1/auth/zhixu/register", data)
   },
@@ -363,13 +374,9 @@ export const authApi = {
       `/api/v1/auth/zhixu/register-captcha?scene=${encodeURIComponent(scene)}`,
     )
   },
-  /** 发邮箱验证码 */
-  zhixuSendCode(data: {
-    email: string
-    human_captcha_id?: string
-    human_captcha_answer?: string
-  }) {
-    return request<{ ok?: boolean; message?: string; register_ticket?: string }>(
+  /** 发邮箱/短信验证码 */
+  zhixuSendCode(data: { email: string }) {
+    return request<{ ok?: boolean; message?: string }>(
       "POST",
       "/api/v1/auth/zhixu/send-code",
       data,
@@ -896,6 +903,154 @@ export function normalizeChatHistory(res: unknown): Array<Record<string, unknown
 
 // ─── KB (知识库) ───────────────────────────────────────
 
+/** 超过这个大小改走分片上传（小文件保持单请求，减少弱网以外的额外开销） */
+const UPLOAD_CHUNK_THRESHOLD = 512 * 1024
+/** 分片大小：弱网下单片越小、重试代价越低 */
+const UPLOAD_CHUNK_SIZE = 1024 * 1024
+const UPLOAD_MAX_ATTEMPTS = 4
+
+/** XHR 上传（拿真实进度）；不用 fetch 是因为 fetch 没有上传进度事件 */
+function _xhrUpload(
+  url: string,
+  body: FormData,
+  onProgress?: (loaded: number, total: number) => void,
+  timeoutMs = 180000,
+): Promise<{ status: number; text: string }> {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open("POST", url)
+    xhr.withCredentials = true
+    xhr.timeout = timeoutMs
+    if (onProgress) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) onProgress(e.loaded, e.total)
+      }
+    }
+    xhr.onload = () => resolve({ status: xhr.status, text: xhr.responseText })
+    xhr.onerror = () => reject(new Error("网络中断，上传没有成功"))
+    xhr.ontimeout = () => reject(new Error("上传超时，请重试"))
+    xhr.onabort = () => reject(new Error("上传已取消"))
+    xhr.send(body)
+  })
+}
+
+function _isRetryableUploadStatus(status: number): boolean {
+  return status === 0 || status === 408 || status === 429 || status >= 500
+}
+
+const _sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** 带指数退避重试的 XHR 上传：只对网络错误 / 超时 / 5xx / 429 重试 */
+async function _xhrUploadWithRetry(
+  url: string,
+  makeBody: () => FormData,
+  onProgress?: (loaded: number, total: number) => void,
+  timeoutMs = 180000,
+): Promise<{ status: number; text: string }> {
+  let lastError: unknown = null
+  for (let attempt = 0; attempt < UPLOAD_MAX_ATTEMPTS; attempt++) {
+    try {
+      const res = await _xhrUpload(url, makeBody(), onProgress, timeoutMs)
+      if (!_isRetryableUploadStatus(res.status)) return res
+      lastError = new Error(`服务器暂时不可用（HTTP ${res.status}）`)
+    } catch (err) {
+      lastError = err
+    }
+    if (attempt < UPLOAD_MAX_ATTEMPTS - 1) {
+      await _sleep(400 * Math.pow(2, attempt))
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("上传失败，请检查网络后重试")
+}
+
+/** JSON 请求重试（init / complete 这类可幂等重放的接口）：网络错误与 5xx/429 重试 */
+async function _jsonUploadWithRetry<T>(method: string, path: string, body?: any): Promise<T> {
+  let lastError: unknown = null
+  for (let attempt = 0; attempt < UPLOAD_MAX_ATTEMPTS; attempt++) {
+    try {
+      return await request<T>(method, path, body)
+    } catch (err) {
+      const retryable = !(err instanceof ApiError) || _isRetryableUploadStatus(err.status)
+      if (!retryable) throw err
+      lastError = err
+      if (attempt < UPLOAD_MAX_ATTEMPTS - 1) {
+        await _sleep(400 * Math.pow(2, attempt))
+      }
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error("上传请求失败，请检查网络后重试")
+}
+
+async function _uploadInChunks(
+  file: File,
+  opts: {
+    collectionId?: string
+    forceScanned?: boolean
+    groupId?: string
+    onProgress?: (pct: number) => void
+  },
+): Promise<any> {
+  const base = getApiBase()
+  const init = await _jsonUploadWithRetry<{ upload_id: string; chunk_size?: number }>(
+    "POST",
+    "/api/v1/kb/upload/init",
+    {
+      filename: file.name,
+      size: file.size,
+      collection_id: opts.collectionId || null,
+      force_scanned: Boolean(opts.forceScanned),
+      group_id: opts.groupId || null,
+    },
+  )
+  const uploadId = String(init?.upload_id || "")
+  if (!uploadId) throw new Error("上传初始化失败，请重试")
+  const chunkSize = Math.max(64 * 1024, Number(init?.chunk_size) || UPLOAD_CHUNK_SIZE)
+  const totalChunks = Math.max(1, Math.ceil(file.size / chunkSize))
+  for (let index = 0; index < totalChunks; index++) {
+    const start = index * chunkSize
+    const blob = file.slice(start, Math.min(file.size, start + chunkSize))
+    const makeBody = () => {
+      const fd = new FormData()
+      fd.append("upload_id", uploadId)
+      fd.append("index", String(index))
+      fd.append("file", blob, `${file.name}.part${index}`)
+      return fd
+    }
+    const res = await _xhrUploadWithRetry(
+      `${base}/api/v1/kb/upload/chunk`,
+      makeBody,
+      (loaded) => {
+        if (!opts.onProgress) return
+        const done = start + Math.min(loaded, blob.size)
+        opts.onProgress(Math.min(100, Math.round((done / Math.max(1, file.size)) * 100)))
+      },
+    )
+    if (res.status < 200 || res.status >= 300) {
+      throw _apiError(res.status, res.text)
+    }
+    opts.onProgress?.(Math.min(100, Math.round(((start + blob.size) / Math.max(1, file.size)) * 100)))
+  }
+  try {
+    // complete 后端按 upload_id 持久化结果：响应丢失后重试会返回同一个 document_id
+    return await _jsonUploadWithRetry<any>("POST", "/api/v1/kb/upload/complete", {
+      upload_id: uploadId,
+    })
+  } catch (err) {
+    // 上一次 complete 其实已经入库成功、只是响应丢了：重试时按「已上传过」返回，
+    // 别让用户看到一条吓人的红字错误。
+    if (err instanceof ApiError && err.status === 409) {
+      return {
+        message: "该文件已上传过",
+        status: "duplicate",
+        batch_id: "",
+        document_id: "",
+        file_name: file.name,
+      }
+    }
+    throw err
+  }
+}
+
 export const kbApi = {
   listCollections() {
     return request<any>("GET", "/api/v1/kb/collections")
@@ -909,7 +1064,7 @@ export const kbApi = {
     return request<any>("PATCH", `/api/v1/kb/collections/${collectionId}`, data)
   },
 
-  upload(file: File, collectionId?: string, forceScanned?: boolean, groupId?: string) {
+  upload(file: File, collectionId?: string, forceScanned?: boolean, groupId?: string, onProgress?: (pct: number) => void) {
     const formData = new FormData()
     formData.append("file", file)
     if (collectionId) {
@@ -920,6 +1075,11 @@ export const kbApi = {
     }
     if (groupId) {
       formData.append("group_id", groupId)
+    }
+    // 大文件走分片上传：弱网下整包上传极易中途断开，分片后每片可独立重试，
+    // 断在 90% 也不用从头再来（只重传失败的那一片）。
+    if (file.size > UPLOAD_CHUNK_THRESHOLD) {
+      return _uploadInChunks(file, { collectionId, forceScanned, groupId, onProgress })
     }
     return request<any>("POST", "/api/v1/kb/upload", formData, true)
   },
@@ -1121,6 +1281,85 @@ export const kbApi = {
   /** 通用后台作业进度（导入/导出/重解析…都靠它轮询） */
   getJob(jobId: string) {
     return request<ActiveJob>("GET", `/api/v1/jobs/${encodeURIComponent(jobId)}`)
+  },
+}
+
+// ─── 公开资料书架（官方公开资料 + 开放教材） ─────────────
+
+export interface PublicLibraryLicense {
+  id: string
+  name: string
+  url?: string | null
+  commercial_use?: boolean
+  share_alike?: boolean
+  attribution: string
+  modifications?: string | null
+  source_url?: string | null
+  notes?: string | null
+}
+
+export interface PublicLibraryInstalled {
+  document_id: string
+  version: string
+  status: string
+}
+
+export interface PublicLibraryItem {
+  id: string
+  group: string
+  title: string
+  subtitle?: string | null
+  summary: string
+  category: string
+  version: string
+  file_name: string
+  path: string
+  file_type: string
+  size: number
+  sha256: string
+  pages?: number | null
+  license: PublicLibraryLicense
+  installed: PublicLibraryInstalled | null
+  update_available: boolean
+}
+
+export interface PublicLibraryGroup {
+  id: string
+  name: string
+  description: string
+}
+
+export interface PublicLibraryCatalog {
+  schema_version: number
+  catalog_version: string
+  generated_at?: string
+  groups: PublicLibraryGroup[]
+  items: PublicLibraryItem[]
+  source?: string
+  fetched_at?: string
+}
+
+export interface PublicLibraryInstallStart {
+  status: string
+  job_id?: string | null
+  document_id?: string | null
+  message?: string
+}
+
+export const publicLibraryApi = {
+  /** 远端目录（后端缓存 5 分钟；refresh=true 立即重新拉取） */
+  catalog(refresh = false) {
+    return request<PublicLibraryCatalog>(
+      "GET",
+      `/api/v1/public-library/catalog${refresh ? "?refresh=true" : ""}`,
+    )
+  },
+  /** 开始下载并加入资料库；进度与结果轮询 kbApi.getJob(job_id) */
+  install(itemId: string, force = false) {
+    return request<PublicLibraryInstallStart>("POST", "/api/v1/public-library/install", {
+      item_id: itemId,
+      force,
+    })
   },
 }
 
@@ -1608,7 +1847,19 @@ export type MineruSettings = {
   install_dir?: string
 }
 
-/** LLM 配置视图：登录了 zhixu 就是 gateway（云端网关），否则是 tina_env（本地配置） */
+/** 网关内可选模型（只含模型名与展示信息；供应商地址与密钥由服务端管理） */
+export type LlmModelOption = {
+  /** 网关实际接受的 model 值（LLM_MODEL_REGISTRY 的 model_id） */
+  model_id: string
+  display_name: string
+  provider_id: string
+  provider_name: string
+  tags?: string[]
+  recommended?: boolean
+  default?: boolean
+}
+
+/** LLM 配置视图：沿用竹渐云端网关，只切换请求携带的模型名称 */
 export type LlmSettings = {
   api_key: string
   api_key_set: boolean
@@ -1620,6 +1871,9 @@ export type LlmSettings = {
   gateway_email?: string | null
   local_key_set?: boolean
   ocr_via_gateway?: boolean
+  /** 当前模型名的来源：env（ZHIXU_GATEWAY_MODEL）/ config / default */
+  model_source?: "env" | "config" | "default"
+  models?: LlmModelOption[]
 }
 
 /** 扫描件解析现在走哪条路 */
@@ -1637,11 +1891,15 @@ export type MineruInstallStatus = {
 }
 
 export const systemApi = {
-  /** LLM 配置：登录了 zhixu 走云端网关（provider=gateway），否则读 tina.env */
+  /** LLM 配置：沿用云端网关，只切换请求携带的模型名称 */
   getLlm() {
     return request<LlmSettings>("GET", "/api/v1/system/llm")
   },
-  putLlm(data: { api_key?: string; base_url?: string; model_name?: string; ocr_via_gateway?: boolean }) {
+  putLlm(data: {
+    /** 网关内模型 model_id（只切换模型名，不涉及供应商密钥/地址） */
+    model_id?: string
+    ocr_via_gateway?: boolean
+  }) {
     return request<LlmSettings>("PUT", "/api/v1/system/llm", data)
   },
 
@@ -3098,6 +3356,8 @@ export const studyPlanApi = {
       stuck_reason?: string
       time_spent_seconds?: number
       attachments?: string[]
+      /** 作答幂等键：同一次提交（弱网重试/连点）复用同一个 id */
+      attempt_id?: string
     },
   ) {
     return request<import("@/types").StudyPlanAnswerResult>(

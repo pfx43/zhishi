@@ -2,16 +2,22 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
+import math
 import os
 import shutil
 import tempfile
+import time
+import uuid
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Query
 from fastapi.responses import Response
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from ..core.config import config
@@ -32,47 +38,162 @@ router = APIRouter(prefix="/api/v1/kb", tags=["kb"])
 # 单个书本包的大小上限（MB）：超限直接拒绝并给明确错误，而不是把内存/磁盘打爆
 MAX_PACKAGE_MB = max(1, int(os.environ.get("ZHISHI_MAX_PACKAGE_MB") or 512))
 
-
-@router.get("/collections", response_model=kb_schemas.CollectionList)
-def list_collections(db: Session = Depends(get_db)):
-    cols = kb_service.list_collections(db)
-    return {
-        "collections": [kb_schemas.KbCollection(**vars(c)) for c in cols],
-        "total": len(cols),
-    }
-
-
-@router.post("/collections", response_model=kb_schemas.KbCollection)
-def create_collection(body: kb_schemas.CollectionCreate, db: Session = Depends(get_db)):
-    col = kb_service.create_collection(db, body.name, body.zone, body.description)
-    return kb_schemas.KbCollection(**vars(col))
+# ─── 分片上传（弱网 / 大文件）────────────────────────────
+# 弱网下整文件单请求很容易中途断掉，前端改为按 1MiB 分片上传，每片可单独重试；
+# 服务端把分片落在当前账号 storage 下的临时目录，complete 时按序拼回再走原有入库逻辑。
+UPLOAD_CHUNK_SIZE = 1024 * 1024
+# 与界面「单文件上限 200MB」保持一致；分片上传也必须走同一上限，不能只靠前端拦
+MAX_UPLOAD_MB = max(1, int(os.environ.get("ZHISHI_MAX_UPLOAD_MB") or 200))
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+_MAX_UPLOAD_CHUNKS = MAX_UPLOAD_BYTES // UPLOAD_CHUNK_SIZE + 2
+_UPLOAD_TMP_TTL_SECONDS = 24 * 3600
+# 完成结果保留久一点：弱网下客户端可能隔很久才重试 complete，重试要能拿到同一个结果
+_UPLOAD_DONE_TTL_SECONDS = 7 * 24 * 3600
+_COMPLETE_LOCK_TIMEOUT_SECONDS = 120.0
 
 
-@router.patch("/collections/{collection_id}", response_model=kb_schemas.KbCollection)
-def update_collection(collection_id: str, body: kb_schemas.CollectionUpdate, db: Session = Depends(get_db)):
-    col = kb_service.update_collection(db, collection_id, body.name, body.description)
-    return kb_schemas.KbCollection(**vars(col))
+def _uploads_tmp_root() -> Path:
+    root = Path(storage.base) / "uploads_tmp"
+    root.mkdir(parents=True, exist_ok=True)
+    return root
 
 
-@router.post("/upload", response_model=kb_schemas.UploadResult)
-async def upload(
-    file: UploadFile = File(...),
-    collection_id: Optional[str] = Form(None),
-    force_scanned: Optional[str] = Form(None),
-    group_id: Optional[str] = Form(None),
-    db: Session = Depends(get_db),
-):
-    content = await file.read()
+def _cleanup_stale_uploads(root: Path) -> None:
+    """清掉过期上传目录：未完成的 24h，已完成的保留 7 天供幂等重试。"""
+    now = time.time()
+    try:
+        for entry in root.iterdir():
+            if not entry.is_dir():
+                continue
+            try:
+                done = (entry / "result.json").is_file()
+                ttl = _UPLOAD_DONE_TTL_SECONDS if done else _UPLOAD_TMP_TTL_SECONDS
+                if now - entry.stat().st_mtime > ttl:
+                    shutil.rmtree(entry, ignore_errors=True)
+            except OSError:
+                continue
+    except OSError:
+        pass
+
+
+def _upload_session_dir(upload_id: str) -> Optional[Path]:
+    uid = str(upload_id or "").strip()
+    if not uid or "/" in uid or "\\" in uid or ".." in uid:
+        return None
+    root = _uploads_tmp_root().resolve()
+    d = (root / uid).resolve()
+    try:
+        d.relative_to(root)
+    except ValueError:
+        return None
+    return d if d.is_dir() and (d / "meta.json").is_file() else None
+
+
+def _load_done_result(d: Path) -> Optional[dict]:
+    """读取已持久化的完成结果；没有/损坏返回 None。"""
+    p = d / "result.json"
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _save_done_result(d: Path, result: kb_schemas.UploadResult) -> None:
+    data = result.model_dump() if hasattr(result, "model_dump") else dict(result)
+    tmp = d / "result.json.tmp"
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, d / "result.json")
+
+
+def _load_pending_marker(d: Path) -> Optional[dict]:
+    p = d / "pending.json"
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _save_pending_marker(d: Path, *, content_hash: str) -> None:
+    tmp = d / "pending.json.tmp"
+    tmp.write_text(
+        json.dumps({"content_hash": content_hash, "at": time.time()}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    os.replace(tmp, d / "pending.json")
+
+
+@contextmanager
+def _complete_lock(d: Path):
+    """同一 upload_id 的 complete 互斥（跨线程/进程用文件锁）。
+
+    并发 complete 如果都去入库会产生重复文档或 500：后到的请求等前一个写结果，
+    拿到 result.json 直接返回同一个结果。
+    """
+    lock = d / "complete.lock"
+    deadline = time.time() + _COMPLETE_LOCK_TIMEOUT_SECONDS
+    while True:
+        try:
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.close(fd)
+            break
+        except FileExistsError:
+            if time.time() > deadline:
+                raise AppError("文件正在处理中，请稍后重试", status_code=503)
+            time.sleep(0.1)
+    try:
+        yield
+    finally:
+        try:
+            lock.unlink()
+        except OSError:
+            pass
+
+
+def _result_from_document(db: Session, doc: Document) -> kb_schemas.UploadResult:
+    """把已入库文档还原成 UploadResult（complete 崩溃恢复用）。"""
+    ocr_status = "processing" if (doc.indexing_status == "processing" and doc.is_scanned_pdf) else None
+    from ..services.task import evaluate
+
+    completed = evaluate(db)
+    return kb_schemas.UploadResult(
+        message="上传成功",
+        batch_id=doc.id,
+        document_id=doc.id,
+        id=doc.id,
+        file_name=doc.display_name,
+        collection_id=doc.collection_id,
+        status=doc.indexing_status,
+        ocr_processed=doc.is_scanned_pdf,
+        ocr_status=ocr_status,
+        completed_tasks=completed or None,
+    )
+
+
+def _ingest_upload_content(
+    db: Session,
+    *,
+    filename: str,
+    content: bytes,
+    collection_id: Optional[str] = None,
+    force_scanned: bool = False,
+    group_id: Optional[str] = None,
+) -> kb_schemas.UploadResult:
+    """把已收到完整字节的文件入库（普通上传与分片上传 complete 共用）。"""
     if not content:
         raise AppError("空文件不能入库")
-    is_pdf = (file.filename or "").lower().endswith(".pdf")
-    force = (force_scanned or "").lower() in ("1", "true", "yes", "on")
+    is_pdf = filename.lower().endswith(".pdf")
     doc = kb_service.ingest_upload(
         db,
-        filename=file.filename or "unnamed",
+        filename=filename or "unnamed",
         content=content,
         collection_id=collection_id,
-        force_scanned=force,
+        force_scanned=force_scanned,
         # PDF（尤其扫描件）解析耗时，放后台执行，前端轮询状态
         async_parse=is_pdf,
         group_id=group_id or None,
@@ -108,6 +229,234 @@ async def upload(
     )
 
 
+class UploadInitBody(BaseModel):
+    filename: str = "unnamed"
+    size: int = 0
+    collection_id: Optional[str] = None
+    force_scanned: bool = False
+    group_id: Optional[str] = None
+
+
+class UploadCompleteBody(BaseModel):
+    upload_id: str
+
+
+@router.post("/upload/init")
+def upload_init(body: UploadInitBody):
+    """开启一次分片上传，返回 upload_id 与建议分片大小。"""
+    size = int(body.size or 0)
+    if size <= 0:
+        raise AppError("文件大小非法，请重新选择文件", status_code=400)
+    if size > MAX_UPLOAD_BYTES:
+        raise AppError(
+            f"文件超过大小上限（{MAX_UPLOAD_MB}MB），请压缩或拆分后再上传",
+            status_code=413,
+        )
+    root = _uploads_tmp_root()
+    _cleanup_stale_uploads(root)
+    upload_id = uuid.uuid4().hex
+    d = root / upload_id
+    d.mkdir(parents=True, exist_ok=True)
+    meta = {
+        "filename": body.filename or "unnamed",
+        "size": size,
+        "collection_id": body.collection_id,
+        "force_scanned": bool(body.force_scanned),
+        "group_id": body.group_id,
+        "chunk_size": UPLOAD_CHUNK_SIZE,
+        "created_at": time.time(),
+    }
+    (d / "meta.json").write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+    return {"upload_id": upload_id, "chunk_size": UPLOAD_CHUNK_SIZE}
+
+
+@router.post("/upload/chunk")
+async def upload_chunk(
+    upload_id: str = Form(...),
+    index: int = Form(...),
+    file: UploadFile = File(...),
+):
+    """接收一个分片。同一 index 重试会覆盖旧分片（幂等）。"""
+    d = _upload_session_dir(upload_id)
+    if d is None:
+        raise AppError("上传会话不存在或已过期，请重新上传", status_code=404)
+    if _load_done_result(d) is not None:
+        raise AppError("该上传已完成，无需再传分片", status_code=409)
+    try:
+        meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise AppError("上传会话信息损坏，请重新上传", status_code=400)
+    chunk_size = int(meta.get("chunk_size") or UPLOAD_CHUNK_SIZE)
+    expected = int(meta.get("size") or 0)
+    expected_chunks = math.ceil(expected / chunk_size) if expected > 0 else 0
+    if index < 0 or index >= max(1, expected_chunks) or index >= _MAX_UPLOAD_CHUNKS:
+        raise AppError("分片序号非法", status_code=400)
+    # 只读 chunk_size+1 字节：超出的分片直接拒绝，避免恶意大分片把内存打爆
+    data = await file.read(chunk_size + 1)
+    if not data:
+        raise AppError("分片内容为空", status_code=400)
+    if len(data) > chunk_size:
+        raise AppError(f"分片过大（单片的 {chunk_size} 字节上限）", status_code=413)
+    target = d / f"chunk_{index:06d}.part"
+    tmp = d / f"chunk_{index:06d}.tmp"
+    tmp.write_bytes(data)
+    os.replace(tmp, target)
+    return {"upload_id": upload_id, "index": index, "size": len(data), "received": True}
+
+
+@router.post("/upload/complete", response_model=kb_schemas.UploadResult)
+def upload_complete(body: UploadCompleteBody, db: Session = Depends(get_db)):
+    """合并全部分片并入库；结果按 upload_id 持久化，重复/并发 complete 返回同一结果。"""
+    d = _upload_session_dir(body.upload_id)
+    if d is None:
+        raise AppError("上传会话不存在或已过期，请重新上传", status_code=404)
+    done = _load_done_result(d)
+    if done is not None:
+        return kb_schemas.UploadResult(**done)
+    with _complete_lock(d):
+        done = _load_done_result(d)
+        if done is not None:
+            return kb_schemas.UploadResult(**done)
+        try:
+            meta = json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            raise AppError("上传会话信息损坏，请重新上传", status_code=400)
+        expected = int(meta.get("size") or 0)
+        chunk_size = int(meta.get("chunk_size") or UPLOAD_CHUNK_SIZE)
+        if expected <= 0:
+            raise AppError("文件大小非法，请重新上传", status_code=400)
+        if expected > MAX_UPLOAD_BYTES:
+            raise AppError(
+                f"文件超过大小上限（{MAX_UPLOAD_MB}MB），请压缩或拆分后再上传",
+                status_code=413,
+            )
+        expected_chunks = math.ceil(expected / chunk_size)
+        if expected_chunks > _MAX_UPLOAD_CHUNKS:
+            raise AppError("分片数量超过上限，请重新上传", status_code=400)
+        parts = sorted(d.glob("chunk_*.part"))
+        if not parts:
+            raise AppError("还没有收到任何分片，请重新上传")
+        if len(parts) != expected_chunks:
+            raise AppError(
+                f"分片不完整：收到 {len(parts)} 片，应为 {expected_chunks} 片，请重试",
+                status_code=400,
+            )
+        indexes: list[int] = []
+        for part in parts:
+            try:
+                indexes.append(int(part.stem.split("_", 1)[1]))
+            except (IndexError, ValueError):
+                continue
+        if indexes != list(range(expected_chunks)):
+            raise AppError("分片不连续，请重新上传", status_code=400)
+
+        # 流式拼装到临时文件（每片只读一次进内存），同时算内容 hash
+        assembled = d / "assembled.tmp"
+        hasher = hashlib.sha256()
+        total = 0
+        try:
+            with open(assembled, "wb") as out:
+                for part in parts:
+                    part_size = part.stat().st_size
+                    if part_size > chunk_size:
+                        raise AppError("分片大小超过上限，请重新上传", status_code=413)
+                    data = part.read_bytes()
+                    hasher.update(data)
+                    out.write(data)
+                    total += len(data)
+        except OSError:
+            assembled.unlink(missing_ok=True)
+            raise AppError("读取分片失败，请重新上传", status_code=400)
+        if total != expected:
+            assembled.unlink(missing_ok=True)
+            raise AppError(
+                f"文件不完整：收到 {total} 字节，应为 {expected} 字节，请重试",
+                status_code=400,
+            )
+        content_hash = hasher.hexdigest()
+
+        # 崩溃恢复：上次已写 pending 且文档其实已入库 → 直接复用已有 document_id
+        pending = _load_pending_marker(d)
+        if pending and pending.get("content_hash") == content_hash:
+            existing = db.query(Document).filter(Document.content_hash == content_hash).first()
+            if existing is not None:
+                result = _result_from_document(db, existing)
+                assembled.unlink(missing_ok=True)
+                _save_done_result(d, result)
+                for part in parts:
+                    part.unlink(missing_ok=True)
+                return result
+        _save_pending_marker(d, content_hash=content_hash)
+        content = assembled.read_bytes()
+        assembled.unlink(missing_ok=True)
+        try:
+            result = _ingest_upload_content(
+                db,
+                filename=str(meta.get("filename") or "unnamed"),
+                content=content,
+                collection_id=meta.get("collection_id"),
+                force_scanned=bool(meta.get("force_scanned")),
+                group_id=meta.get("group_id"),
+            )
+        except Exception:
+            # 入库失败（例如重复文件 409）：清掉 pending 标记，下次重试得到同样的错误
+            try:
+                (d / "pending.json").unlink(missing_ok=True)
+            except OSError:
+                pass
+            raise
+        _save_done_result(d, result)
+        # 保留 meta.json + result.json 供重试幂等返回；分片清掉释放空间
+        for part in parts:
+            part.unlink(missing_ok=True)
+        try:
+            (d / "pending.json").unlink(missing_ok=True)
+        except OSError:
+            pass
+        return result
+
+
+@router.get("/collections", response_model=kb_schemas.CollectionList)
+def list_collections(db: Session = Depends(get_db)):
+    cols = kb_service.list_collections(db)
+    return {
+        "collections": [kb_schemas.KbCollection(**vars(c)) for c in cols],
+        "total": len(cols),
+    }
+
+
+@router.post("/collections", response_model=kb_schemas.KbCollection)
+def create_collection(body: kb_schemas.CollectionCreate, db: Session = Depends(get_db)):
+    col = kb_service.create_collection(db, body.name, body.zone, body.description)
+    return kb_schemas.KbCollection(**vars(col))
+
+
+@router.patch("/collections/{collection_id}", response_model=kb_schemas.KbCollection)
+def update_collection(collection_id: str, body: kb_schemas.CollectionUpdate, db: Session = Depends(get_db)):
+    col = kb_service.update_collection(db, collection_id, body.name, body.description)
+    return kb_schemas.KbCollection(**vars(col))
+
+
+@router.post("/upload", response_model=kb_schemas.UploadResult)
+async def upload(
+    file: UploadFile = File(...),
+    collection_id: Optional[str] = Form(None),
+    force_scanned: Optional[str] = Form(None),
+    group_id: Optional[str] = Form(None),
+    db: Session = Depends(get_db),
+):
+    content = await file.read()
+    force = (force_scanned or "").lower() in ("1", "true", "yes", "on")
+    return _ingest_upload_content(
+        db,
+        filename=file.filename or "unnamed",
+        content=content,
+        collection_id=collection_id,
+        force_scanned=force,
+        group_id=group_id or None,
+    )
+
+
 def _attach_material_kinds(db: Session, result: dict) -> dict:
     """云端资料列表补上本地已识别的资料分类（云端老版本没有 material_kind 字段）。"""
     docs = [d for d in (result.get("documents") or []) if isinstance(d, dict)]
@@ -115,14 +464,23 @@ def _attach_material_kinds(db: Session, result: dict) -> dict:
     if not ids:
         return result
     kind_map: dict[str, tuple[str, str | None]] = {}
+    public_map: dict[str, tuple[str, str | None]] = {}
     try:
-        for doc_id, kind, title in (
-            db.query(Document.id, Document.material_kind, Document.material_kind_title)
+        for doc_id, kind, title, public_item_id, public_item_version in (
+            db.query(
+                Document.id,
+                Document.material_kind,
+                Document.material_kind_title,
+                Document.public_item_id,
+                Document.public_item_version,
+            )
             .filter(Document.id.in_(ids))
             .all()
         ):
             if kind:
                 kind_map[str(doc_id)] = (str(kind), title)
+            if public_item_id:
+                public_map[str(doc_id)] = (str(public_item_id), public_item_version)
     except Exception:  # noqa: BLE001
         pass
     try:
@@ -137,9 +495,13 @@ def _attach_material_kinds(db: Session, result: dict) -> dict:
     except Exception:  # noqa: BLE001
         exam_ids = set()
     for d in docs:
+        doc_id = str(d.get("id") or "")
+        if "public_item_id" not in d:
+            public = public_map.get(doc_id)
+            if public:
+                d["public_item_id"], d["public_item_version"] = public[0], public[1]
         if d.get("material_kind"):
             continue
-        doc_id = str(d.get("id") or "")
         kind = kind_map.get(doc_id)
         if kind:
             d["material_kind"], d["material_kind_title"] = kind[0], kind[1]
@@ -177,6 +539,8 @@ def _attach_material_kinds(db: Session, result: dict) -> dict:
             "group_id": doc.group_id,
             "material_kind": doc.material_kind,
             "material_kind_title": doc.material_kind_title,
+            "public_item_id": doc.public_item_id,
+            "public_item_version": doc.public_item_version,
             "created_at": doc.created_at.isoformat() if doc.created_at else None,
             "updated_at": doc.updated_at.isoformat() if doc.updated_at else None,
             "local_pending": True,
@@ -269,6 +633,8 @@ def list_documents(
             pdf_page_count=d.pdf_page_count,
             zone=d.zone,
             group_id=d.group_id,
+            public_item_id=d.public_item_id,
+            public_item_version=d.public_item_version,
         ))
     return {**data, "documents": docs}
 

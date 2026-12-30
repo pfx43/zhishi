@@ -62,10 +62,10 @@ def api(db, isolate_login_background, monkeypatch):
 
     monkeypatch.setattr(_captcha, "verify_challenge", lambda *a, **k: (True, ""))
 
-    async def _no_cloud_captcha(_client):
+    async def _no_cloud_captcha(*_a, **_k):
         return False
 
-    monkeypatch.setattr(auth_api, "_cloud_captcha_enabled", _no_cloud_captcha)
+    monkeypatch.setattr(auth_api, "_upstream_register_captcha_enabled", _no_cloud_captcha)
     app = FastAPI()
     app.include_router(auth_api.router)
 
@@ -543,10 +543,10 @@ def lazy_api(isolate_login_background, monkeypatch):
 
     monkeypatch.setattr(_captcha, "verify_challenge", lambda *a, **k: (True, ""))
 
-    async def _no_cloud_captcha(_client):
+    async def _no_cloud_captcha(*_a, **_k):
         return False
 
-    monkeypatch.setattr(auth_api, "_cloud_captcha_enabled", _no_cloud_captcha)
+    monkeypatch.setattr(auth_api, "_upstream_register_captcha_enabled", _no_cloud_captcha)
     app = FastAPI()
     app.include_router(auth_api.router)
 

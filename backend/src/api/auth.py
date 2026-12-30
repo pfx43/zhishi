@@ -17,6 +17,8 @@ import threading
 from datetime import datetime, timezone
 import logging
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy.orm import Session
 
@@ -89,10 +91,13 @@ def _clear_session_cookie(response: Response) -> None:
     response.delete_cookie(key=auth_service.SESSION_COOKIE, path="/")
 
 
-def _client_key(request: Request, username: str) -> str:
+def _client_ip(request: Request) -> str:
     fwd = request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-    ip = fwd or (request.client.host if request.client else "") or "unknown"
-    return f"{ip}:{(username or '').strip().lower()}"
+    return fwd or (request.client.host if request.client else "") or "unknown"
+
+
+def _client_key(request: Request, username: str) -> str:
+    return f"{_client_ip(request)}:{(username or '').strip().lower()}"
 
 
 @router.get("/status")
@@ -116,39 +121,36 @@ def status(request: Request, db: Session = Depends(get_db)):
 
 
 @router.get("/captcha")
-def auth_captcha(scene: str = "login"):
-    """获取本地图形人机验证码（公开接口，登录 / 注册页共用）。
+def auth_captcha(request: Request, scene: str = "login"):
+    """获取本地实拍图选图人机验证（公开接口，登录 / 注册页共用）。
 
-    返回 ``captcha_id`` + PNG data URL；答案不下发，5 分钟过期、一次一验。
+    返回 ``captcha_id`` + 9 张实拍图 data URL；答案不下发，5 分钟过期、一次一验。
+    按客户端 IP 限流，超出窗口配额返回 429 + ``Retry-After``。
     """
+    allowed, retry_after = captcha_service.check_issue_rate_limit(_client_ip(request))
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail="人机验证请求过于频繁，请稍后再试",
+            headers={"Retry-After": str(retry_after)},
+        )
     return captcha_service.issue_challenge(scene)
 
 
-def _require_human_captcha(
-    body,
-    scene: str,
-    *,
-    allowed_scenes: tuple[str, ...] | None = None,
-) -> None:
+def _require_human_captcha(body, scene: str) -> None:
     ok, reason = captcha_service.verify_challenge(
         getattr(body, "human_captcha_id", None),
         getattr(body, "human_captcha_answer", None),
         scene=scene,
-        allowed_scenes=allowed_scenes,
     )
     if not ok:
-        code = "CAPTCHA_REQUIRED" if reason == "请先完成人机验证" else "CAPTCHA_INVALID"
+        if reason == "请先完成人机验证":
+            code = "CAPTCHA_REQUIRED"
+        elif "格式" in reason or "重复" in reason or "超出范围" in reason:
+            code = "CAPTCHA_INVALID_FORMAT"
+        else:
+            code = "CAPTCHA_INVALID"
         raise AppError(reason, status_code=400, code=code)
-
-
-async def _cloud_captcha_enabled(client: ZhixuClient) -> bool:
-    """查询云端 register-policy 是否启用了人机验证；失败按未启用兜底（保留本地图形码）。"""
-    try:
-        data = await client.request("GET", "/auth/register-policy")
-    except Exception:  # noqa: BLE001
-        return False
-    captcha_cfg = data.get("captcha") if isinstance(data, dict) else None
-    return bool(isinstance(captcha_cfg, dict) and captcha_cfg.get("enabled"))
 
 
 @router.post("/setup")
@@ -573,24 +575,38 @@ async def zhixu_device_session(
     }
 
 
+def _cloud_register_captcha_supported(policy: Any) -> bool:
+    """云端策略是否已启用且客户端可完成的人机校验（turnstile / image）。"""
+    captcha = policy.get("captcha") if isinstance(policy, dict) else None
+    if not isinstance(captcha, dict) or not captcha.get("enabled"):
+        return False
+    provider = str(captcha.get("provider") or "").strip().lower()
+    return provider in ("turnstile", "image")
+
+
+async def _upstream_register_captcha_enabled(client) -> bool:
+    """云端注册策略是否已启用客户端可完成的人机校验（turnstile / image）。"""
+    try:
+        policy = await client.request("GET", "/auth/register-policy")
+    except Exception:  # noqa: BLE001 - 策略取不到时保守要求本地实拍图验证
+        return False
+    return _cloud_register_captcha_supported(policy)
+
+
 @router.post("/zhixu/register")
 async def zhixu_register(body: auth_schemas.ZhixuRegisterIn):
     """注册 zhixu 账号（注册完前端再调 /zhixu/login）。
 
-    人机验证互斥与免重输：
-    - 发邮箱验证码通过后签发的同邮箱一次性 ``register_ticket`` 可免重输本地图形码；
-    - 若云端 ``register-policy`` 已启用人机校验，则直接交由云端校验，避免双重图形码；
-    - 其余情况要求通过本地图形人机验证。
+    本地图形人机验证必须通过；云端 ``register-policy`` 已启用 turnstile/image 时只走云端校验，
+    避免同一注册步骤做两次图形验证。
     注册成功返回一次性 ``login_ticket``，供前端自动登录时免二次人机验证。
     """
     client = _zhixu_client()
+    # 云端 register-policy 已开启人机校验（Turnstile/图形码）时只走云端校验，
+    # 不再叠加本地图形码，避免用户同一注册步骤做两次图形验证。
+    if not await _upstream_register_captcha_enabled(client):
+        _require_human_captcha(body, "register")
     email = (body.email or "").strip()
-    reg_ticket = str(getattr(body, "register_ticket", "") or "").strip()
-    ticket_ok = bool(reg_ticket and captcha_service.consume_register_ticket(reg_ticket, email))
-    if not ticket_ok:
-        cloud_enabled = await _cloud_captcha_enabled(client)
-        if not cloud_enabled:
-            _require_human_captcha(body, "register", allowed_scenes=("register", "send_code"))
     try:
         data = await client.register(
             _cloud_register_email(email),
@@ -617,14 +633,21 @@ async def zhixu_register(body: auth_schemas.ZhixuRegisterIn):
 async def zhixu_register_policy():
     """注册策略（免鉴权）：密码强度、域名限制、**人机校验 provider**。
 
+    合并返回 ``local_captcha_required``（后端统一决策）：云端已启用
+    turnstile/image 时为 False，前端只走云端验证；否则为 True，前端只走本地实拍图选图。
     客户端不缓存：provider 随时可能在云端切换（turnstile ↔ image），
-    且 site_key 会变；注册页每次进入都重新取一次。
+    且 site_key 会变；注册页每次进入/提交前都会重新取。
     """
     client = _zhixu_client()
     try:
         data = await client.request("GET", "/auth/register-policy")
     except ZhixuError as exc:
         raise _as_app_error(exc) from exc
+    if isinstance(data, dict):
+        return {
+            **data,
+            "local_captcha_required": not _cloud_register_captcha_supported(data),
+        }
     return data
 
 
@@ -647,24 +670,14 @@ async def zhixu_register_captcha(scene: str = "register"):
 
 @router.post("/zhixu/send-code")
 async def zhixu_send_code(body: auth_schemas.ZhixuSendCodeIn):
-    """发验证码：邮箱走邮件；11 位手机号由云端按 ``purpose=register`` 发短信。
-
-    云端未开启人机验证时，先校验本地图形码；发码成功后签发绑定该账号的
-    一次性 ``register_ticket``，提交注册时凭票放行无需重输第二次图形码。
-    """
+    """发验证码：邮箱走邮件；11 位手机号由云端按 ``purpose=register`` 发短信。"""
     client = _zhixu_client()
     email = (body.email or "").strip()
-    cloud_enabled = await _cloud_captcha_enabled(client)
-    if not cloud_enabled:
-        _require_human_captcha(body, "send_code", allowed_scenes=("register", "send_code"))
     try:
         data = await client.send_verification(email)
     except ZhixuError as exc:
         raise _as_app_error(exc) from exc
-    payload: dict = {"ok": True, "email": email, "detail": "验证码已发送", "result": data}
-    if not cloud_enabled:
-        payload["register_ticket"] = captcha_service.issue_register_ticket(email)
-    return payload
+    return {"ok": True, "email": email, "detail": "验证码已发送", "result": data}
 
 
 @router.get("/zhixu/status")
