@@ -21,6 +21,7 @@ _tmp*.txt
 **/.pub-cache/
 **/.pub/
 .workbuddy/
+.workbuddy-ai/
 # ─── Python ───────────────────────────────
 __pycache__/
 *.py[cod]
@@ -115,6 +116,7 @@ desktop/_newbackend/
 desktop/*.zip
 desktop/app/node_modules/
 desktop/app/release/
+desktop/app/release-build/
 # electron-builder 的 buildResources 目录要进仓库（installer.nsh / make_icon.py），
 # 只有生成出来的图标忽略 —— 注意上面的通配 build/ 会匹配到它，这里要显式放行
 !desktop/app/build/
@@ -166,6 +168,7 @@ android-probe/app/src/main/python/src/
 android-probe/app/src/main/python/prompts/
 android-probe/app/src/main/python/web/
 android-probe/app/src/main/python/skills/
+android-probe/app/src/main/python/official_plugins/
 android-probe/app/src/main/python/_build_config.py
 
 # Android local embedding model (90MB, copied manually before build; see android-probe/README-onnx.md)
